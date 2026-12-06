@@ -33,12 +33,13 @@ import { Input } from '../components/ui/Input';
 import { LoadingState } from '../components/ui/LoadingState';
 import { Select } from '../components/ui/Select';
 import { UserGuideModal } from '../components/ui/UserGuideModal';
+import { AvatarUploadSlot } from '../components/settings/AvatarUploadSlot';
 import { KopDokumenConfigurator } from '../components/settings/KopDokumenConfigurator';
 import { useAuth } from '../hooks/useAuth';
 import { useColorMode } from '../hooks/useColorMode';
 import { useLearningContext } from '../hooks/useLearningContext';
 import { useToast } from '../hooks/useToast';
-import { settingsSchema } from '../lib/validators';
+import { optionalAvatarUrl, settingsSchema } from '../lib/validators';
 import { academicYearService } from '../services/academicYearService';
 import { authService } from '../services/authService';
 import {
@@ -91,6 +92,8 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
 
   const [fullName, setFullName] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const [savingAvatar, setSavingAvatar] = useState(false);
   const [activeAcademicYearId, setActiveAcademicYearId] = useState('');
   const [activeMadrasahId, setActiveMadrasahId] = useState('');
   const [activeTeacherId, setActiveTeacherId] = useState('');
@@ -228,12 +231,6 @@ export function SettingsPage() {
       setMadrasahs(mads);
       setTeachers(tchs);
 
-      setFullName(
-        profile?.full_name ||
-          user.displayName ||
-          user.email?.split('@')[0] ||
-          ''
-      );
       setActiveAcademicYearId(setting.active_academic_year_id ?? '');
       setActiveMadrasahId(setting.active_madrasah_id ?? '');
       setActiveTeacherId(setting.active_teacher_id ?? '');
@@ -270,6 +267,19 @@ export function SettingsPage() {
     } finally {
       setLoading(false);
     }
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    setFullName(
+      profile?.full_name ||
+        user.displayName ||
+        user.email?.split('@')[0] ||
+        ''
+    );
+    setAvatarUrl(
+      profile ? (profile.avatar_url ?? '') : (user.photoURL ?? '')
+    );
   }, [user, profile]);
 
   useEffect(() => {
@@ -357,6 +367,53 @@ export function SettingsPage() {
     }
   };
 
+  const handleSaveProfileAvatar = async (nextUrl: string) => {
+    if (!user) return;
+    const cleanUrl = nextUrl.trim();
+    const parsed = optionalAvatarUrl.safeParse(cleanUrl);
+    if (!parsed.success) {
+      showToast({
+        variant: 'error',
+        title: 'Foto profil tidak valid',
+        description: parsed.error.issues[0]?.message ?? 'Periksa gambar atau URL yang dipilih.',
+      });
+      return;
+    }
+
+    setSavingAvatar(true);
+    const prevAvatarUrl = avatarUrl;
+    setAvatarUrl(cleanUrl);
+    try {
+      await authService.updateProfile(user.uid, {
+        full_name:
+          fullName.trim() ||
+          profile?.full_name ||
+          user.displayName ||
+          user.email?.split('@')[0] ||
+          'Guru MI',
+        email: user.email ?? null,
+        avatar_url: cleanUrl || null,
+      });
+      await refreshProfile();
+      showToast({
+        variant: 'success',
+        title: cleanUrl ? 'Foto profil diperbarui' : 'Foto profil dihapus',
+        description: cleanUrl
+          ? 'Foto profil akun berhasil disimpan dan ditampilkan di aplikasi.'
+          : 'Foto profil dikembalikan ke tampilan inisial akun.',
+      });
+    } catch (err) {
+      setAvatarUrl(prevAvatarUrl);
+      showToast({
+        variant: 'error',
+        title: 'Gagal menyimpan foto profil',
+        description: extractErrorMessage(err),
+      });
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!user) return;
@@ -405,7 +462,7 @@ export function SettingsPage() {
         authService.updateProfile(user.uid, {
           full_name: fullName.trim() || user.email?.split('@')[0] || 'Guru MI',
           email: user.email ?? null,
-          avatar_url: user.photoURL ?? null,
+          avatar_url: avatarUrl.trim() || null,
         }),
         settingsService.update(user.uid, {
           active_academic_year_id: parsed.data.active_academic_year_id || null,
@@ -538,6 +595,14 @@ export function SettingsPage() {
         <form onSubmit={handleSave} className="lg:col-span-7 min-w-0 space-y-6">
           <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Profil Akun Pengguna</h2>
+            <AvatarUploadSlot
+              value={avatarUrl}
+              displayName={fullName || profile?.full_name || user?.displayName || 'Guru MI'}
+              googlePhotoUrl={user?.photoURL}
+              onChange={handleSaveProfileAvatar}
+              saving={savingAvatar}
+              disabled={saving}
+            />
             <Input
               label="Nama Tampilan"
               name="full_name"

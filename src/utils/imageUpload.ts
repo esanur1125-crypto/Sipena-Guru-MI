@@ -84,3 +84,65 @@ export async function resolveImageUrlToPngDataUrl(
     return null;
   }
 }
+
+export async function compressAvatarFileToDataUrl(
+  file: File,
+  targetSize = 256
+): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('File yang dipilih harus berupa gambar (PNG, JPG, WebP, atau GIF).');
+  }
+  if (file.size > MAX_INPUT_BYTES) {
+    throw new Error('Ukuran file foto profil maksimal 6 MB.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(objectUrl);
+    const natW = img.naturalWidth || img.width || targetSize;
+    const natH = img.naturalHeight || img.height || targetSize;
+    const cropSize = Math.max(16, Math.min(natW, natH));
+    const sx = Math.max(0, Math.floor((natW - cropSize) / 2));
+    const sy = Math.max(0, Math.floor((natH - cropSize) / 2));
+
+    const drawSquare = (dim: number, mime: 'image/png' | 'image/jpeg', quality?: number): string => {
+      const canvas = document.createElement('canvas');
+      canvas.width = dim;
+      canvas.height = dim;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Canvas browser tidak tersedia untuk memproses foto profil.');
+      }
+      ctx.clearRect(0, 0, dim, dim);
+      if (mime === 'image/jpeg') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, dim, dim);
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, sx, sy, cropSize, cropSize, 0, 0, dim, dim);
+      return mime === 'image/jpeg'
+        ? canvas.toDataURL('image/jpeg', quality ?? 0.88)
+        : canvas.toDataURL('image/png');
+    };
+
+    // Keep transparent PNG when compact; otherwise use crisp JPEG compression
+    let dataUrl =
+      file.type === 'image/png' || file.type === 'image/webp'
+        ? drawSquare(targetSize, 'image/png')
+        : drawSquare(targetSize, 'image/jpeg', 0.88);
+
+    if (dataUrl.length > MAX_DATA_URL_LENGTH) {
+      dataUrl = drawSquare(targetSize, 'image/jpeg', 0.84);
+    }
+    if (dataUrl.length > MAX_DATA_URL_LENGTH) {
+      dataUrl = drawSquare(192, 'image/jpeg', 0.78);
+    }
+    if (!isSafeImageDataUrl(dataUrl) || dataUrl.length > MAX_DATA_URL_LENGTH) {
+      throw new Error('Ukuran hasil kompresi foto profil masih melebihi batas. Pilih gambar yang lebih ringkas.');
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}

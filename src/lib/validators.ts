@@ -26,6 +26,21 @@ const optionalLogoUrl = z
   .optional()
   .or(z.literal(''));
 
+export const optionalAvatarUrl = z
+  .string()
+  .trim()
+  .max(250000, 'Ukuran data foto profil terlalu besar (maksimal ~180 KB setelah kompresi).')
+  .refine(
+    (val) =>
+      val === '' ||
+      val.startsWith('https://') ||
+      val.startsWith('http://') ||
+      /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(val),
+    'Foto profil harus berupa URL http(s) atau unggahan gambar PNG/JPG/WebP.'
+  )
+  .optional()
+  .or(z.literal(''));
+
 export const madrasahSchema = z.object({
   nama_madrasah: z
     .string()

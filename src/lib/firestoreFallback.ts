@@ -153,7 +153,7 @@ export async function handleFirestoreDbRequest<T>(
           userId: uid,
           full_name: fallbackName || 'Guru MI',
           email,
-          avatar_url: safeNullableStr(b.avatar_url, 500),
+          avatar_url: safeNullableStr(b.avatar_url, 250000),
           role: 'guru',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -178,7 +178,7 @@ export async function handleFirestoreDbRequest<T>(
         const b = cleanPayload(body);
         const fullName = safeReqStr(b.full_name, 'Guru MI', 1, 120);
         const email = safeNullableStr(b.email ?? auth.currentUser?.email ?? null, 150);
-        const avatarUrl = safeNullableStr(b.avatar_url, 500);
+        const avatarUrl = safeNullableStr(b.avatar_url, 250000);
 
         if (!snap.exists()) {
           const initData = {

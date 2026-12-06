@@ -84,7 +84,20 @@ async function acquireCameraStream(
       audio: false,
     });
     attempts.push({
+      video: { deviceId: { exact: preferredDeviceId } },
+      audio: false,
+    });
+    attempts.push({
       video: { deviceId: { ideal: preferredDeviceId } },
+      audio: false,
+    });
+  } else {
+    attempts.push({
+      video: { facingMode: { exact: preferredFacingMode }, width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false,
+    });
+    attempts.push({
+      video: { facingMode: { exact: preferredFacingMode } },
       audio: false,
     });
   }
@@ -248,10 +261,13 @@ export function AttendanceScannerModal({
   const [mode, setMode] = useState<'face' | 'barcode'>(initialMode);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>(
+    initialMode === 'barcode' ? 'environment' : 'user'
+  );
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [mirrored, setMirrored] = useState(true);
-  const mirroredRef = useRef(true);
+  const [mirrored, setMirrored] = useState(initialMode !== 'barcode');
+  const mirroredRef = useRef(initialMode !== 'barcode');
   useEffect(() => {
     mirroredRef.current = mirrored;
   }, [mirrored]);
@@ -291,6 +307,10 @@ export function AttendanceScannerModal({
   useEffect(() => {
     if (open) {
       setMode(initialMode);
+      const nextFacing = initialMode === 'barcode' ? 'environment' : 'user';
+      setFacingMode(nextFacing);
+      setSelectedDeviceId('');
+      setMirrored(nextFacing === 'user');
       setCameraError(null);
       setScanBanner(null);
       setLiveStatusNote(
@@ -435,10 +455,7 @@ export function AttendanceScannerModal({
         setLoadingModels(false);
       }
 
-      const stream = await acquireCameraStream(
-        selectedDeviceId,
-        mode === 'barcode' ? 'environment' : 'user'
-      );
+      const stream = await acquireCameraStream(selectedDeviceId, facingMode);
 
       if (sessionTokenRef.current !== myToken) {
         stream.getTracks().forEach((t) => t.stop());
@@ -600,7 +617,7 @@ export function AttendanceScannerModal({
       setCameraError(formatCameraErrorMessage(err));
       setLiveStatusNote('Kamera tidak tersedia — gunakan input kode atau unggah foto.');
     }
-  }, [mode, modelsReady, selectedDeviceId, stopCameraAndScanners]);
+  }, [mode, modelsReady, selectedDeviceId, facingMode, stopCameraAndScanners]);
 
   useEffect(() => {
     if (!open) {
@@ -609,12 +626,12 @@ export function AttendanceScannerModal({
     }
     const timer = window.setTimeout(() => {
       startCameraSession();
-    }, 60);
+    }, 80);
     return () => {
       window.clearTimeout(timer);
       stopCameraAndScanners();
     };
-  }, [open, mode, selectedDeviceId, startCameraSession, stopCameraAndScanners]);
+  }, [open, mode, selectedDeviceId, facingMode, startCameraSession, stopCameraAndScanners]);
 
   const handleManualBarcodeSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -769,6 +786,7 @@ export function AttendanceScannerModal({
   const markedPresentCount = records.filter(
     (r) => r.status === 'Hadir' || r.status === 'Terlambat'
   ).length;
+  const unmarkedAlpaCount = records.filter((r) => r.status === 'Alpa').length;
 
   return (
     <Modal
@@ -786,7 +804,10 @@ export function AttendanceScannerModal({
           <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1">
             <button
               type="button"
-              onClick={() => setMode('face')}
+              onClick={() => {
+                setMode('face');
+                setSelectedDeviceId('');
+              }}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 mode === 'face'
                   ? 'bg-[#0f764a] text-white'
@@ -798,7 +819,12 @@ export function AttendanceScannerModal({
             </button>
             <button
               type="button"
-              onClick={() => setMode('barcode')}
+              onClick={() => {
+                setMode('barcode');
+                setFacingMode('environment');
+                setSelectedDeviceId('');
+                setMirrored(false);
+              }}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 mode === 'barcode'
                   ? 'bg-[#0f764a] text-white'
@@ -822,7 +848,8 @@ export function AttendanceScannerModal({
             </label>
             <span className="text-slate-500 dark:text-slate-400 tabular-nums">
               Tercatat hadir: <strong className="text-[#0f764a] dark:text-emerald-400">{markedPresentCount}</strong> /{' '}
-              {records.length}
+              {records.length} · Belum diabsen (Alpa):{' '}
+              <strong className="text-red-600 dark:text-red-400">{unmarkedAlpaCount}</strong>
             </span>
           </div>
         </div>
@@ -931,6 +958,38 @@ export function AttendanceScannerModal({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <p className="font-medium text-slate-700 dark:text-slate-300">{liveStatusNote}</p>
               <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFacingMode('user');
+                      setSelectedDeviceId('');
+                      setMirrored(mode === 'face');
+                    }}
+                    className={`rounded px-2 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                      !selectedDeviceId && facingMode === 'user'
+                        ? 'bg-[#0f764a] text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    Kamera Depan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFacingMode('environment');
+                      setSelectedDeviceId('');
+                      setMirrored(false);
+                    }}
+                    className={`rounded px-2 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                      !selectedDeviceId && facingMode === 'environment'
+                        ? 'bg-[#0f764a] text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    Kamera Belakang
+                  </button>
+                </div>
                 {devices.length > 1 && (
                   <select
                     aria-label="Pilih kamera"
@@ -1090,6 +1149,10 @@ export function FaceEnrollmentModal({
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [mirrored, setMirrored] = useState(true);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -1125,30 +1188,34 @@ export function FaceEnrollmentModal({
       await loadFaceModels();
       if (enrollTokenRef.current !== myToken) return;
       setLoadingModels(false);
-      const stream = await acquireCameraStream('', 'user');
+      const stream = await acquireCameraStream(selectedDeviceId, facingMode);
       if (enrollTokenRef.current !== myToken) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
       streamRef.current = stream;
       if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        try {
-          await videoRef.current.play();
-        } catch (playErr) {
-          if (!(playErr instanceof DOMException && playErr.name === 'AbortError')) {
-            throw playErr;
-          }
-        }
+        await attachAndPlayVideo(
+          videoRef.current,
+          stream,
+          () => enrollTokenRef.current !== myToken
+        );
       }
-      if (enrollTokenRef.current !== myToken) return;
+      if (enrollTokenRef.current !== myToken) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       setCameraActive(true);
+      const allDevices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      if (enrollTokenRef.current === myToken) {
+        setDevices(allDevices.filter((d) => d.kind === 'videoinput'));
+      }
     } catch (err) {
       if (enrollTokenRef.current !== myToken) return;
       setLoadingModels(false);
       setCameraError(formatCameraErrorMessage(err));
     }
-  }, [stopStream]);
+  }, [facingMode, selectedDeviceId, stopStream]);
 
   useEffect(() => {
     if (!open) {
@@ -1161,7 +1228,7 @@ export function FaceEnrollmentModal({
     setPreviewDataUrl(null);
     const timer = window.setTimeout(() => {
       startCamera();
-    }, 60);
+    }, 80);
     return () => {
       window.clearTimeout(timer);
       stopStream();
@@ -1287,27 +1354,103 @@ export function FaceEnrollmentModal({
       maxWidthClass="max-w-xl"
     >
       <div className="space-y-4">
-        <p className="text-xs text-slate-600 dark:text-slate-300">
-          Ambil foto wajah siswa lewat kamera atau unggah pasfoto. Sistem hanya menyimpan
-          vektor fitur numerik (128 dimensi), bukan foto mentah.
-        </p>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            Ambil foto wajah siswa lewat kamera depan/belakang atau unggah pasfoto. Sistem hanya
+            menyimpan vektor fitur numerik (128 dimensi).
+          </p>
+        </div>
+
+        {/* Camera Selection Bar (Front / Rear / Device / Mirror) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 p-2.5">
+          <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewDataUrl(null);
+                setCapturedDescriptor(null);
+                setSelectedDeviceId('');
+                setFacingMode('user');
+                setMirrored(true);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                !selectedDeviceId && facingMode === 'user'
+                  ? 'bg-[#0f764a] text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Camera className="h-3.5 w-3.5" />
+              <span>Kamera Depan</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewDataUrl(null);
+                setCapturedDescriptor(null);
+                setSelectedDeviceId('');
+                setFacingMode('environment');
+                setMirrored(false);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                !selectedDeviceId && facingMode === 'environment'
+                  ? 'bg-[#0f764a] text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Camera className="h-3.5 w-3.5" />
+              <span>Kamera Belakang</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {devices.length > 1 && (
+              <select
+                aria-label="Pilih perangkat kamera"
+                value={selectedDeviceId}
+                onChange={(e) => {
+                  setPreviewDataUrl(null);
+                  setCapturedDescriptor(null);
+                  setSelectedDeviceId(e.target.value);
+                }}
+                className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-800 dark:text-slate-100"
+              >
+                <option value="">Kamera Otomatis</option>
+                {devices.map((d, i) => (
+                  <option key={d.deviceId || i} value={d.deviceId}>
+                    {d.label || `Kamera ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setMirrored((v) => !v)}
+              icon={<FlipHorizontal2 className="h-3.5 w-3.5" />}
+            >
+              {mirrored ? 'Normal' : 'Mirror'}
+            </Button>
+          </div>
+        </div>
 
         <div className="relative overflow-hidden rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-900 aspect-[4/3] flex items-center justify-center">
-          {previewDataUrl ? (
+          {previewDataUrl && (
             <img
               src={previewDataUrl}
               alt={`Pratinjau wajah ${student?.nama_lengkap ?? 'siswa'}`}
               className="h-full w-full object-contain bg-slate-950"
             />
-          ) : (
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              className="h-full w-full object-cover -scale-x-100"
-            />
           )}
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className={`h-full w-full object-cover ${mirrored ? '-scale-x-100' : ''} ${
+              previewDataUrl ? 'hidden' : ''
+            }`}
+          />
           <canvas ref={canvasRef} className="hidden" />
 
           {loadingModels && (
@@ -1342,7 +1485,11 @@ export function FaceEnrollmentModal({
                 onClick={() => {
                   setPreviewDataUrl(null);
                   setCapturedDescriptor(null);
-                  if (!cameraActive) startCamera();
+                  if (!cameraActive || !streamRef.current) {
+                    startCamera();
+                  } else if (videoRef.current && videoRef.current.paused) {
+                    videoRef.current.play().catch(() => {});
+                  }
                 }}
               >
                 Ambil Ulang

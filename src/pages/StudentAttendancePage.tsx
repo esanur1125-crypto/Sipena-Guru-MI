@@ -161,16 +161,17 @@ function formatMonthLabelId(monthIso: string): string {
 
 function normalizeStatusInput(raw: unknown): AttendanceStatus {
   const val = String(raw ?? '').trim().toLowerCase();
+  if (val === 'h' || val.includes('hadir')) return 'Hadir';
   if (val === 't' || val.includes('terlambat') || val.includes('telat')) return 'Terlambat';
   if (val === 's' || val.includes('sakit')) return 'Sakit';
   if (val === 'i' || val.includes('izin') || val.includes('ijin')) return 'Izin';
   if (val === 'a' || val.includes('alpa') || val.includes('alpha') || val.includes('tanpa')) {
     return 'Alpa';
   }
-  return 'Hadir';
+  return 'Alpa';
 }
 
-function rosterToEntries(students: Student[], defaultStatus: AttendanceStatus = 'Hadir'): StudentAttendanceEntry[] {
+function rosterToEntries(students: Student[], defaultStatus: AttendanceStatus = 'Alpa'): StudentAttendanceEntry[] {
   return [...students]
     .sort((a, b) => a.nama_lengkap.localeCompare(b.nama_lengkap, 'id'))
     .map((s) => ({
@@ -236,7 +237,7 @@ export function StudentAttendancePage() {
   const [manualName, setManualName] = useState('');
   const [manualNis, setManualNis] = useState('');
   const [manualGender, setManualGender] = useState<StudentGender>('L');
-  const [manualStatus, setManualStatus] = useState<AttendanceStatus>('Hadir');
+  const [manualStatus, setManualStatus] = useState<AttendanceStatus>('Alpa');
   const [manualNote, setManualNote] = useState('');
 
   // --- Tab 2: Recap State ---
@@ -396,7 +397,7 @@ export function StudentAttendancePage() {
     setEditingSessionId(null);
     setCatatanSesi('');
     setMateriPembelajaran('');
-    setRecords(rosterToEntries(activeClassStudents, 'Hadir'));
+    setRecords(rosterToEntries(activeClassStudents, 'Alpa'));
   }, [loading, tanggal, classId, jenisPresensi, subjectId, sessions, activeClassStudents]);
 
   // Live counters for Editor
@@ -435,11 +436,11 @@ export function StudentAttendancePage() {
 
     const prev = recordsRef.current;
     if (prev.length === 0) {
-      const next = rosterToEntries(activeClassStudents, 'Hadir');
+      const next = rosterToEntries(activeClassStudents, 'Alpa');
       setRecords(next);
       showToast({
         variant: 'success',
-        title: `${next.length} siswa aktif dimuat ke daftar presensi`,
+        title: `${next.length} siswa aktif dimuat dalam posisi Alpa (belum diabsen)`,
       });
       return;
     }
@@ -456,8 +457,8 @@ export function StudentAttendancePage() {
         nisn: st.nisn ?? '',
         nama_siswa: st.nama_lengkap,
         jenis_kelamin: st.jenis_kelamin,
-        status: 'Hadir',
-        waktu_masuk: '07:00',
+        status: 'Alpa',
+        waktu_masuk: '',
         keterangan: '',
       }));
 
@@ -472,7 +473,7 @@ export function StudentAttendancePage() {
     setRecords(next);
     showToast({
       variant: 'success',
-      title: `${additions.length} siswa baru ditambahkan ke daftar presensi`,
+      title: `${additions.length} siswa baru ditambahkan ke daftar presensi (Alpa)`,
     });
   };
 
@@ -483,9 +484,27 @@ export function StudentAttendancePage() {
         ...r,
         status: 'Hadir',
         waktu_masuk: r.waktu_masuk || '07:00',
+        metode_absensi: 'Manual',
       }))
     );
     showToast({ variant: 'success', title: 'Seluruh siswa ditandai Hadir' });
+  };
+
+  const handleMarkAllAlpa = () => {
+    if (records.length === 0) return;
+    setRecords((prev) =>
+      prev.map((r) => ({
+        ...r,
+        status: 'Alpa',
+        waktu_masuk: '',
+        metode_absensi: undefined,
+        keterangan: /^(Wajah:|Barcode:|Absen via )/.test(r.keterangan) ? '' : r.keterangan,
+      }))
+    );
+    showToast({
+      variant: 'info',
+      title: 'Seluruh siswa diatur ke posisi Alpa (belum diabsen)',
+    });
   };
 
   const handleUpdateRecord = (
@@ -497,16 +516,21 @@ export function StudentAttendancePage() {
         if (i !== idx) return item;
         const next = { ...item, ...patch };
         if (patch.status) {
-          if (patch.status === 'Hadir' && !next.waktu_masuk) {
-            next.waktu_masuk = '07:00';
-          } else if (patch.status === 'Terlambat' && !next.waktu_masuk) {
-            next.waktu_masuk = getCurrentTimeHHmm();
-          } else if (
-            patch.status === 'Sakit' ||
-            patch.status === 'Izin' ||
-            patch.status === 'Alpa'
-          ) {
+          if (patch.status === 'Hadir') {
+            if (!next.waktu_masuk) next.waktu_masuk = '07:00';
+            next.metode_absensi = 'Manual';
+          } else if (patch.status === 'Terlambat') {
+            if (!next.waktu_masuk) next.waktu_masuk = getCurrentTimeHHmm();
+            next.metode_absensi = 'Manual';
+          } else if (patch.status === 'Sakit' || patch.status === 'Izin') {
             next.waktu_masuk = '';
+            next.metode_absensi = 'Manual';
+          } else if (patch.status === 'Alpa') {
+            next.waktu_masuk = '';
+            next.metode_absensi = undefined;
+            if (/^(Wajah:|Barcode:|Absen via )/.test(next.keterangan)) {
+              next.keterangan = '';
+            }
           }
         }
         return next;
@@ -539,12 +563,14 @@ export function StudentAttendancePage() {
           ? getCurrentTimeHHmm()
           : '',
       keterangan: manualNote.trim(),
+      metode_absensi: manualStatus === 'Alpa' ? undefined : 'Manual',
     };
     setRecords((prev) =>
       [...prev, newEntry].sort((a, b) => a.nama_siswa.localeCompare(b.nama_siswa, 'id'))
     );
     setManualName('');
     setManualNis('');
+    setManualStatus('Alpa');
     setManualNote('');
     setManualModalOpen(false);
     showToast({ variant: 'success', title: `${trimmed} ditambahkan ke sesi ini` });
@@ -672,8 +698,8 @@ export function StudentAttendancePage() {
     setEditingSessionId(null);
     setCatatanSesi('');
     setMateriPembelajaran('');
-    setRecords(rosterToEntries(activeClassStudents, 'Hadir'));
-    showToast({ variant: 'info', title: 'Form direset ke daftar hadir baru' });
+    setRecords(rosterToEntries(activeClassStudents, 'Alpa'));
+    showToast({ variant: 'info', title: 'Form direset ke daftar hadir baru (posisi Alpa)' });
   };
 
   const buildSessionPrintPreview = (sessionLike?: StudentAttendanceSession) => {
@@ -798,7 +824,7 @@ export function StudentAttendancePage() {
           matchedStudent?.jenis_kelamin ?? (lpRaw.startsWith('P') ? 'P' : 'L');
 
         const status = normalizeStatusInput(
-          lower.get('status') ?? lower.get('kehadiran') ?? 'Hadir'
+          lower.get('status') ?? lower.get('kehadiran') ?? ''
         );
         const jam = String(lower.get('jam masuk') ?? lower.get('waktu') ?? '').trim();
         const ket = String(lower.get('keterangan') ?? lower.get('catatan') ?? '').trim();
@@ -1335,6 +1361,14 @@ Hormat kami,
           (existingSnapshot.status === 'Hadir' || existingSnapshot.status === 'Terlambat')
       );
 
+      if (alreadyMarked && existingSnapshot) {
+        return {
+          status: existingSnapshot.status as 'Hadir' | 'Terlambat',
+          time: existingSnapshot.waktu_masuk || nowTime,
+          alreadyMarked: true,
+        };
+      }
+
       setRecords((prev) => {
         const idx = prev.findIndex(
           (r) =>
@@ -1369,7 +1403,7 @@ Hormat kami,
         return [...prev, newRow].sort((a, b) => a.nama_siswa.localeCompare(b.nama_siswa, 'id'));
       });
 
-      return { status: computedStatus, time: nowTime, alreadyMarked };
+      return { status: computedStatus, time: nowTime, alreadyMarked: false };
     },
     [cutoffTime]
   );
@@ -1834,7 +1868,7 @@ Hormat kami,
               <div className="mt-1 text-2xl font-bold text-red-700 dark:text-red-400 tabular-nums">
                 {editorCounts.total_alpa}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">Tanpa keterangan</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Belum absen / Alpa</div>
             </div>
           </section>
 
@@ -1895,6 +1929,14 @@ Hormat kami,
                   icon={<CheckCheck className="h-3.5 w-3.5 text-[#0f764a] dark:text-emerald-400" />}
                 >
                   Tandai Semua Hadir
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleMarkAllAlpa}
+                  icon={<UserMinus className="h-3.5 w-3.5 text-red-600 dark:text-red-400" />}
+                >
+                  Tandai Semua Alpa
                 </Button>
                 <Button
                   size="sm"
@@ -1986,6 +2028,9 @@ Hormat kami,
               </div>
             ) : (
               <div className="overflow-x-auto">
+                <div className="border-b border-amber-200/70 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 px-5 py-2 text-xs text-amber-900 dark:text-amber-200">
+                  Siswa yang belum diabsen otomatis berada pada posisi <strong>Alpa</strong> hingga dicatat melalui input manual, <strong>Scan Barcode / QR</strong>, atau <strong>Scan Wajah</strong>.
+                </div>
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-600 dark:text-slate-300">
                     <tr>
@@ -2011,7 +2056,9 @@ Hormat kami,
                             {entry.nisn ? ` · NISN ${entry.nisn}` : ''}
                             {entry.metode_absensi && entry.metode_absensi !== 'Manual'
                               ? ` · Via ${entry.metode_absensi}`
-                              : ''}
+                              : entry.status === 'Alpa' && !entry.metode_absensi
+                                ? ' · Belum diabsen'
+                                : ''}
                           </div>
                         </td>
                         <td className="px-4 py-3 text-center text-xs font-medium text-slate-700 dark:text-slate-300">

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronRight, HelpCircle, LogOut, Menu, Moon, Sun, User } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { useColorMode } from '../../hooks/useColorMode';
 import { useToast } from '../../hooks/useToast';
 import type { AppRouteKey } from '../../types/navigation';
+import { isSafeUrl } from '../../utils/format';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { UserGuideModal } from '../ui/UserGuideModal';
 import { ROUTE_BREADCRUMBS } from './navigationConfig';
@@ -20,6 +21,7 @@ export function Header({ activeRoute, onOpenMobileMenu, onNavigate }: HeaderProp
   const { showToast } = useToast();
   const [signingOut, setSigningOut] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
 
   const crumbs = ROUTE_BREADCRUMBS[activeRoute] ?? ['Dashboard'];
   const displayName =
@@ -28,6 +30,13 @@ export function Header({ activeRoute, onOpenMobileMenu, onNavigate }: HeaderProp
     user?.email?.split('@')[0] ||
     'Guru MI';
   const displayEmail = profile?.email || user?.email || '';
+  const avatarUrl = profile ? (profile.avatar_url ?? '') : (user?.photoURL ?? '');
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [avatarUrl]);
+
+  const showAvatarImage = Boolean(avatarUrl.trim()) && isSafeUrl(avatarUrl) && !avatarLoadError;
 
   const initials = displayName
     .split(' ')
@@ -132,9 +141,19 @@ export function Header({ activeRoute, onOpenMobileMenu, onNavigate }: HeaderProp
             className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
             title="Pengaturan profil & aplikasi"
           >
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--app-primary-soft)] text-xs font-bold text-[var(--app-primary-soft-text)] border border-[var(--app-primary-soft-border)]">
-              {initials || <User className="h-4 w-4" />}
-            </div>
+            {showAvatarImage ? (
+              <img
+                src={avatarUrl}
+                alt={displayName}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarLoadError(true)}
+                className="h-9 w-9 shrink-0 rounded-full object-cover border border-[var(--app-primary-soft-border)] bg-white dark:bg-slate-900"
+              />
+            ) : (
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--app-primary-soft)] text-xs font-bold text-[var(--app-primary-soft-text)] border border-[var(--app-primary-soft-border)]">
+                {initials || <User className="h-4 w-4" />}
+              </div>
+            )}
             <div className="hidden md:block min-w-0 max-w-[180px]">
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate leading-tight">
                 {displayName}

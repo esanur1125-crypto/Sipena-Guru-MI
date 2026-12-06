@@ -139,7 +139,7 @@ service cloud.firestore {
         && data.userId == request.auth.uid
         && isReqStr(data, 'full_name', 1, 120)
         && isOptStr(data, 'email', 150)
-        && isOptStr(data, 'avatar_url', 500)
+        && isOptStr(data, 'avatar_url', 250000)
         && data.role == 'guru'
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;

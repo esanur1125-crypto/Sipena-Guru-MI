@@ -272,7 +272,7 @@ export function createDbRouter() {
           userId: uid,
           full_name: fallbackName || 'Guru MI',
           email,
-          avatar_url: safeNullableStr(body.avatar_url, 500),
+          avatar_url: safeNullableStr(body.avatar_url, 250000),
           role: 'guru',
           createdAt: now,
           updatedAt: now,
@@ -297,7 +297,7 @@ export function createDbRouter() {
       const now = new Date();
       const fullName = safeReqStr(body.full_name, 'Guru MI', 1, 120);
       const email = safeNullableStr(body.email ?? req.userEmail ?? null, 150);
-      const avatarUrl = safeNullableStr(body.avatar_url, 500);
+      const avatarUrl = safeNullableStr(body.avatar_url, 250000);
 
       const [updated] = await db
         .insert(profiles)
