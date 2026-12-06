@@ -184,9 +184,13 @@ export function SettingsPage() {
         data = {};
       }
       if (!res.ok) {
+        const plainHint =
+          !data.error && rawText
+            ? ` Detail: ${rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140)}`
+            : '';
         throw new Error(
           data.error ||
-            `Server gagal memproses pengujian koneksi (HTTP ${res.status}). Pastikan endpoint /api dan variabel GEMINI_API_KEY aktif di server.`
+            `Server gagal memproses pengujian koneksi (HTTP ${res.status}).${plainHint} Pastikan endpoint /api dan variabel GEMINI_API_KEY aktif di server.`
         );
       }
       const successMsg = `Terhubung ke ${data.providerLabel || 'Google Gemini'} (${data.modelUsed}). Respon: "${data.responseSnippet}"`;

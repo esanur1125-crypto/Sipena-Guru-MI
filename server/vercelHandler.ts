@@ -1,8 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Request, Response } from 'express';
+import type { Express, Request, Response } from 'express';
 import { createApiApp } from './app.ts';
 
-const app = createApiApp();
+let cachedApp: Express | null = null;
+
+function getApiApp(): Express {
+  if (!cachedApp) {
+    cachedApp = createApiApp();
+  }
+  return cachedApp;
+}
 
 function normalizeVercelApiUrl(req: IncomingMessage): void {
   const rawUrl = req.url || '/';
@@ -47,7 +54,52 @@ function normalizeVercelApiUrl(req: IncomingMessage): void {
   req.url = qs ? `${pathname}?${qs}` : pathname;
 }
 
-export default function handler(req: IncomingMessage, res: ServerResponse) {
-  normalizeVercelApiUrl(req);
-  return app(req as unknown as Request, res as unknown as Response);
+export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  try {
+    normalizeVercelApiUrl(req);
+
+    // If Vercel's Node runtime already consumed the request stream into req.body,
+    // mark _body = true so Express's express.json() middleware reuses it instead of
+    // attempting to re-read an ended stream.
+    const reqAny = req as IncomingMessage & {
+      readableEnded?: boolean;
+      body?: unknown;
+      _body?: boolean;
+    };
+    if (reqAny.readableEnded && reqAny.body !== undefined && reqAny._body !== true) {
+      reqAny._body = true;
+    }
+
+    const app = getApiApp();
+    await new Promise<void>((resolve, reject) => {
+      const onDone = () => {
+        res.removeListener('finish', onDone);
+        res.removeListener('close', onDone);
+        res.removeListener('error', onError);
+        resolve();
+      };
+      const onError = (err: Error) => {
+        res.removeListener('finish', onDone);
+        res.removeListener('close', onDone);
+        res.removeListener('error', onError);
+        reject(err);
+      };
+      res.once('finish', onDone);
+      res.once('close', onDone);
+      res.once('error', onError);
+
+      app(req as unknown as Request, res as unknown as Response);
+    });
+  } catch (err) {
+    console.error('[Vercel API Handler Error]', err);
+    if (!res.headersSent && !res.writableEnded) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Terjadi kesalahan internal pada fungsi API server.';
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ error: message }));
+    }
+  }
 }

@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -123,7 +122,17 @@ export function createApiApp() {
     });
   });
 
-  app.use('/api/db', createDbRouter());
+  if (isPostgresConfigured()) {
+    app.use('/api/db', createDbRouter());
+  } else {
+    app.use('/api/db', (_req: Request, res: Response) => {
+      res.status(503).json({
+        error:
+          'Database PostgreSQL server belum dikonfigurasi. Aplikasi menggunakan penyimpanan Cloud Firestore.',
+        code: 'DB_NOT_CONFIGURED',
+      });
+    });
+  }
 
   // 1. Upload & Extract Reference Document (PDF, DOCX, TXT)
   app.post(

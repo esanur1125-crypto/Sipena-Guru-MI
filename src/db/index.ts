@@ -1,4 +1,4 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import pg, { type Pool as PgPool, type PoolConfig } from 'pg';
 import * as schema from './schema.ts';
 
@@ -6,6 +6,7 @@ const { Pool } = pg;
 
 declare global {
   var _postgresPool: PgPool | undefined;
+  var _drizzleDb: NodePgDatabase<typeof schema> | undefined;
 }
 
 export function isPostgresConfigured(): boolean {
@@ -46,7 +47,7 @@ function buildPoolConfig(): PoolConfig {
   };
 }
 
-function getPool(): PgPool {
+export function getPool(): PgPool {
   if (!global._postgresPool) {
     global._postgresPool = new Pool(buildPoolConfig());
     global._postgresPool.on('error', (err) => {
@@ -56,6 +57,22 @@ function getPool(): PgPool {
   return global._postgresPool;
 }
 
-export const pool = getPool();
-export const db = drizzle(pool, { schema });
-export type Database = typeof db;
+export function getDb(): NodePgDatabase<typeof schema> {
+  if (!global._drizzleDb) {
+    global._drizzleDb = drizzle(getPool(), { schema });
+  }
+  return global._drizzleDb;
+}
+
+export const db: NodePgDatabase<typeof schema> = new Proxy(
+  {} as NodePgDatabase<typeof schema>,
+  {
+    get(_target, prop, receiver) {
+      const instance = getDb();
+      const value = Reflect.get(instance, prop, receiver);
+      return typeof value === 'function' ? value.bind(instance) : value;
+    },
+  }
+);
+
+export type Database = NodePgDatabase<typeof schema>;

@@ -5,7 +5,6 @@ var __export = (target, all) => {
 };
 
 // server/app.ts
-import "dotenv/config";
 import express2 from "express";
 import multer from "multer";
 import { z as z3 } from "zod";
@@ -891,8 +890,22 @@ function getPool() {
   }
   return global._postgresPool;
 }
-var pool = getPool();
-var db = drizzle(pool, { schema: schema_exports });
+function getDb() {
+  if (!global._drizzleDb) {
+    global._drizzleDb = drizzle(getPool(), { schema: schema_exports });
+  }
+  return global._drizzleDb;
+}
+var db = new Proxy(
+  {},
+  {
+    get(_target, prop, receiver) {
+      const instance = getDb();
+      const value = Reflect.get(instance, prop, receiver);
+      return typeof value === "function" ? value.bind(instance) : value;
+    }
+  }
+);
 
 // src/db/users.ts
 async function getOrCreateUser(uid, email) {
@@ -909,9 +922,11 @@ async function getOrCreateUser(uid, email) {
 }
 
 // src/lib/firebase-admin.ts
+import crypto2 from "node:crypto";
 import fs from "node:fs";
-import { getApp, getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
+var FIREBASE_CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
+var cachedCerts = {};
+var cacheExpiresAt = 0;
 function resolveFirebaseProjectId() {
   const envProjectId = process.env.FIREBASE_PROJECT_ID?.trim() || process.env.VITE_FIREBASE_PROJECT_ID?.trim();
   if (envProjectId) return envProjectId;
@@ -923,8 +938,104 @@ function resolveFirebaseProjectId() {
   }
   return "gen-lang-client-0666680047";
 }
-var app = getApps().length === 0 ? initializeApp({ projectId: resolveFirebaseProjectId() }) : getApp();
-var adminAuth = getAuth(app);
+function parseMaxAgeSeconds(cacheControl) {
+  if (!cacheControl) return 3600;
+  const match = cacheControl.match(/max-age=(\d+)/i);
+  const parsed = match ? Number(match[1]) : 3600;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 3600;
+}
+async function getFirebasePublicCerts(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && now < cacheExpiresAt && Object.keys(cachedCerts).length > 0) {
+    return cachedCerts;
+  }
+  const res = await fetch(FIREBASE_CERTS_URL);
+  if (!res.ok) {
+    if (Object.keys(cachedCerts).length > 0) {
+      return cachedCerts;
+    }
+    throw new Error(`Gagal mengambil sertifikat publik Firebase (HTTP ${res.status}).`);
+  }
+  const json = await res.json();
+  const maxAgeSec = parseMaxAgeSeconds(res.headers.get("cache-control"));
+  cachedCerts = json;
+  cacheExpiresAt = now + maxAgeSec * 1e3;
+  return cachedCerts;
+}
+function decodeBase64UrlJson(segment) {
+  const jsonStr = Buffer.from(segment, "base64url").toString("utf8");
+  return JSON.parse(jsonStr);
+}
+async function verifyFirebaseIdToken(idToken) {
+  const parts = idToken.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    throw new Error("Format token Firebase ID tidak valid.");
+  }
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = decodeBase64UrlJson(headerB64);
+  if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) {
+    throw new Error("Header JWT Firebase tidak valid (alg/kid).");
+  }
+  let certs = await getFirebasePublicCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await getFirebasePublicCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error("Kunci publik Firebase untuk token ini tidak ditemukan.");
+  }
+  const verifier = crypto2.createVerify("RSA-SHA256");
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const signature = Buffer.from(signatureB64, "base64url");
+  const isValidSignature = verifier.verify(certPem, signature);
+  if (!isValidSignature) {
+    throw new Error("Tanda tangan token Firebase tidak valid.");
+  }
+  const payload = decodeBase64UrlJson(payloadB64);
+  const projectId = resolveFirebaseProjectId();
+  const nowSec = Math.floor(Date.now() / 1e3);
+  const skewSec = 300;
+  const exp = typeof payload.exp === "number" ? payload.exp : 0;
+  const iat = typeof payload.iat === "number" ? payload.iat : Infinity;
+  const authTime = typeof payload.auth_time === "number" ? payload.auth_time : void 0;
+  const aud = typeof payload.aud === "string" ? payload.aud : "";
+  const iss = typeof payload.iss === "string" ? payload.iss : "";
+  const sub = typeof payload.sub === "string" ? payload.sub : "";
+  if (exp <= nowSec) {
+    throw new Error("Token Firebase sudah kedaluwarsa.");
+  }
+  if (iat > nowSec + skewSec) {
+    throw new Error("Waktu penerbitan token Firebase (iat) belum valid.");
+  }
+  if (authTime !== void 0 && authTime > nowSec + skewSec) {
+    throw new Error("Waktu autentikasi token Firebase (auth_time) belum valid.");
+  }
+  if (aud !== projectId) {
+    throw new Error("Audience token Firebase tidak sesuai dengan proyek aplikasi.");
+  }
+  if (iss !== `https://securetoken.google.com/${projectId}`) {
+    throw new Error("Issuer token Firebase tidak valid.");
+  }
+  if (!sub || sub.length > 128) {
+    throw new Error("Subject (uid) token Firebase tidak valid.");
+  }
+  return {
+    ...payload,
+    uid: sub,
+    sub,
+    aud,
+    iss,
+    iat,
+    exp,
+    email: typeof payload.email === "string" ? payload.email : void 0,
+    email_verified: payload.email_verified === true
+  };
+}
+var adminAuth = {
+  verifyIdToken: verifyFirebaseIdToken
+};
 
 // server/authMiddleware.ts
 async function requireFirebaseAuth(req, res, next) {
@@ -6689,9 +6800,9 @@ function extractGeminiKeyOverrides(req) {
   return { geminiKeyMode, customApiKey };
 }
 function createApiApp() {
-  const app3 = express2();
-  app3.use(express2.json({ limit: "10mb" }));
-  app3.get("/api/health", (_req, res) => {
+  const app = express2();
+  app.use(express2.json({ limit: "10mb" }));
+  app.get("/api/health", (_req, res) => {
     res.json({
       ok: true,
       service: "SIPENA-MISP Backend",
@@ -6701,8 +6812,17 @@ function createApiApp() {
       dbConfigured: isPostgresConfigured()
     });
   });
-  app3.use("/api/db", createDbRouter());
-  app3.post(
+  if (isPostgresConfigured()) {
+    app.use("/api/db", createDbRouter());
+  } else {
+    app.use("/api/db", (_req, res) => {
+      res.status(503).json({
+        error: "Database PostgreSQL server belum dikonfigurasi. Aplikasi menggunakan penyimpanan Cloud Firestore.",
+        code: "DB_NOT_CONFIGURED"
+      });
+    });
+  }
+  app.post(
     "/api/documents/extract",
     requireFirebaseAuth,
     upload.single("file"),
@@ -6772,7 +6892,7 @@ function createApiApp() {
       targetRpeSemester: z3.enum(["1 Tahun", "Ganjil", "Genap"]).optional()
     }).optional()
   });
-  app3.post(
+  app.post(
     "/api/ai/generate-document",
     requireFirebaseAuth,
     async (req, res, next) => {
@@ -6805,7 +6925,7 @@ function createApiApp() {
     context: learningContextSchema,
     modelName: z3.string().max(120).optional()
   });
-  app3.post(
+  app.post(
     "/api/ai/revise-document",
     requireFirebaseAuth,
     async (req, res, next) => {
@@ -6836,7 +6956,7 @@ function createApiApp() {
     textContent: z3.string().min(20).max(6e4),
     modelName: z3.string().max(120).optional()
   });
-  app3.post(
+  app.post(
     "/api/ai/analyze-document",
     requireFirebaseAuth,
     async (req, res, next) => {
@@ -6867,7 +6987,7 @@ function createApiApp() {
     depth: depthSchema,
     modelName: z3.string().max(120).optional()
   });
-  app3.post(
+  app.post(
     "/api/ai/generate-assessment",
     requireFirebaseAuth,
     async (req, res, next) => {
@@ -6895,7 +7015,7 @@ function createApiApp() {
     depth: depthSchema,
     modelName: z3.string().max(120).optional()
   });
-  app3.post(
+  app.post(
     "/api/ai/generate-worksheet",
     requireFirebaseAuth,
     async (req, res, next) => {
@@ -6923,7 +7043,7 @@ function createApiApp() {
     depth: depthSchema,
     modelName: z3.string().max(120).optional()
   });
-  app3.post(
+  app.post(
     "/api/ai/generate-teaching-material",
     requireFirebaseAuth,
     async (req, res, next) => {
@@ -6957,7 +7077,7 @@ function createApiApp() {
     context: learningContextSchema.optional(),
     modelName: z3.string().max(120).optional()
   });
-  app3.post(
+  app.post(
     "/api/ai/chat",
     requireFirebaseAuth,
     async (req, res, next) => {
@@ -7005,7 +7125,7 @@ function createApiApp() {
     ).min(1).max(60),
     modelName: z3.string().max(120).optional()
   });
-  app3.post(
+  app.post(
     "/api/ai/generate-report-descriptions",
     requireFirebaseAuth,
     async (req, res, next) => {
@@ -7031,7 +7151,7 @@ function createApiApp() {
     apiKey: z3.string().max(500).optional(),
     modelName: z3.string().max(120).optional()
   });
-  app3.post(
+  app.post(
     "/api/ai/test-key",
     requireFirebaseAuth,
     async (req, res, next) => {
@@ -7048,10 +7168,10 @@ function createApiApp() {
       }
     }
   );
-  app3.use("/api", (_req, res) => {
+  app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Endpoint API tidak ditemukan." });
   });
-  app3.use((err, req, res, next) => {
+  app.use((err, req, res, next) => {
     if (!req.path.startsWith("/api/") && req.path !== "/api") {
       next(err);
       return;
@@ -7066,11 +7186,17 @@ function createApiApp() {
     }
     res.status(status).json({ error: message });
   });
-  return app3;
+  return app;
 }
 
 // server/vercelHandler.ts
-var app2 = createApiApp();
+var cachedApp = null;
+function getApiApp() {
+  if (!cachedApp) {
+    cachedApp = createApiApp();
+  }
+  return cachedApp;
+}
 function normalizeVercelApiUrl(req) {
   const rawUrl = req.url || "/";
   const parsed = new URL(rawUrl, "http://localhost");
@@ -7096,9 +7222,41 @@ function normalizeVercelApiUrl(req) {
   const qs = parsed.searchParams.toString();
   req.url = qs ? `${pathname}?${qs}` : pathname;
 }
-function handler(req, res) {
-  normalizeVercelApiUrl(req);
-  return app2(req, res);
+async function handler(req, res) {
+  try {
+    normalizeVercelApiUrl(req);
+    const reqAny = req;
+    if (reqAny.readableEnded && reqAny.body !== void 0 && reqAny._body !== true) {
+      reqAny._body = true;
+    }
+    const app = getApiApp();
+    await new Promise((resolve, reject) => {
+      const onDone = () => {
+        res.removeListener("finish", onDone);
+        res.removeListener("close", onDone);
+        res.removeListener("error", onError);
+        resolve();
+      };
+      const onError = (err) => {
+        res.removeListener("finish", onDone);
+        res.removeListener("close", onDone);
+        res.removeListener("error", onError);
+        reject(err);
+      };
+      res.once("finish", onDone);
+      res.once("close", onDone);
+      res.once("error", onError);
+      app(req, res);
+    });
+  } catch (err) {
+    console.error("[Vercel API Handler Error]", err);
+    if (!res.headersSent && !res.writableEnded) {
+      const message = err instanceof Error ? err.message : "Terjadi kesalahan internal pada fungsi API server.";
+      res.statusCode = 500;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(JSON.stringify({ error: message }));
+    }
+  }
 }
 export {
   handler as default
