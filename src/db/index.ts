@@ -1,9 +1,11 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Pool, type PoolConfig } from 'pg';
+import pg, { type Pool as PgPool, type PoolConfig } from 'pg';
 import * as schema from './schema.ts';
 
+const { Pool } = pg;
+
 declare global {
-  var _postgresPool: Pool | undefined;
+  var _postgresPool: PgPool | undefined;
 }
 
 export function isPostgresConfigured(): boolean {
@@ -44,7 +46,7 @@ function buildPoolConfig(): PoolConfig {
   };
 }
 
-function getPool(): Pool {
+function getPool(): PgPool {
   if (!global._postgresPool) {
     global._postgresPool = new Pool(buildPoolConfig());
     global._postgresPool.on('error', (err) => {

@@ -1,6 +1,4 @@
 import path from 'node:path';
-import mammoth from 'mammoth';
-import { PDFParse } from 'pdf-parse';
 
 export type SupportedRefFileType = 'pdf' | 'docx' | 'txt';
 
@@ -66,6 +64,8 @@ export async function extractDocumentText(
     rawText = buffer.toString('utf-8');
   } else if (fileType === 'docx') {
     try {
+      const mammothModule = await import('mammoth');
+      const mammoth = mammothModule.default ?? mammothModule;
       const result = await mammoth.extractRawText({ buffer });
       rawText = result.value ?? '';
     } catch {
@@ -77,6 +77,7 @@ export async function extractDocumentText(
       );
     }
   } else if (fileType === 'pdf') {
+    const { PDFParse } = await import('pdf-parse');
     const parser = new PDFParse({ data: buffer });
     try {
       const result = await parser.getText();

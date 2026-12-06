@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Request, Response } from 'express';
-import { createApiApp } from '../server/app.ts';
+import { createApiApp } from './app.ts';
 
 const app = createApiApp();
 
@@ -15,7 +15,12 @@ function normalizeVercelApiUrl(req: IncomingMessage): void {
 
   let pathname = parsed.pathname;
 
-  if (pathname === '/api/index' || pathname === '/api' || pathname === '/') {
+  if (
+    pathname === '/api/index' ||
+    pathname === '/api/index.mjs' ||
+    pathname === '/api' ||
+    pathname === '/'
+  ) {
     if (rewrittenPath) {
       const cleaned = rewrittenPath.replace(/^\/+/, '');
       pathname = cleaned.startsWith('api/') ? `/${cleaned}` : `/api/${cleaned}`;
@@ -25,7 +30,12 @@ function normalizeVercelApiUrl(req: IncomingMessage): void {
         req.headers['x-invoke-path'] ||
         req.headers['x-forwarded-uri'];
       const origStr = Array.isArray(origHeader) ? origHeader[0] : origHeader;
-      if (origStr && origStr.startsWith('/api/') && origStr !== '/api/index') {
+      if (
+        origStr &&
+        origStr.startsWith('/api/') &&
+        origStr !== '/api/index' &&
+        origStr !== '/api/index.mjs'
+      ) {
         pathname = new URL(origStr, 'http://localhost').pathname;
       }
     }

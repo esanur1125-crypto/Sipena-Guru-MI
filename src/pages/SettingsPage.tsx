@@ -171,9 +171,23 @@ export function SettingsPage() {
           modelName: aiModelDefault.trim() || undefined,
         }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: {
+        error?: string;
+        providerLabel?: string;
+        modelUsed?: string;
+        responseSnippet?: string;
+      } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
       if (!res.ok) {
-        throw new Error(data.error || 'Gagal menguji koneksi API Key Gemini.');
+        throw new Error(
+          data.error ||
+            `Server gagal memproses pengujian koneksi (HTTP ${res.status}). Pastikan endpoint /api dan variabel GEMINI_API_KEY aktif di server.`
+        );
       }
       const successMsg = `Terhubung ke ${data.providerLabel || 'Google Gemini'} (${data.modelUsed}). Respon: "${data.responseSnippet}"`;
       setConnectionResult({ ok: true, message: successMsg });
