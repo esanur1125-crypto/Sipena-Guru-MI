@@ -304,6 +304,13 @@ html.dark[data-app-theme="warm-classic"] {
     background-color: var(--app-canvas);
     overflow-x: hidden;
     max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
   }
 
   .tabular-nums {

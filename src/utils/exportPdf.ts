@@ -758,7 +758,7 @@ export function buildPdfDocument(input: ExportDocumentInput): jsPDF {
       drawSemesterGridPdf(
         `Kalender Pendidikan Semester Genap (${kData.totals.hariGenap} Hari Efektif · ${kData.totals.pekanGenap} Pekan Efektif)`,
         genapGrids,
-        ganjilGrids.length > 0
+        false
       );
     }
 
