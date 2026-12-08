@@ -7,6 +7,15 @@ import {
   triggerBlobDownload,
   type AttendanceCardExportItem,
 } from './barcodeAttendance';
+import {
+  buildCalendarMonthGrids,
+  getPrintCellColors,
+  hexToRgbTuple,
+  KALDIK_LEGEND_ENTRIES,
+  KALDIK_WEEKDAY_LABELS,
+  normalizeAgendaCategory,
+  type CalendarMonthGrid,
+} from './academicCalendarGrid';
 import { htmlToDocumentBlocks } from './documentBlocks';
 import type { ExportDocumentInput } from './exportDocx';
 import { dedupeClassText } from './format';
@@ -422,6 +431,446 @@ export function buildPdfDocument(input: ExportDocumentInput): jsPDF {
         }
         y += cardH + rowGap;
       }
+    }
+  } else if (input.kaldikExport) {
+    const kData = input.kaldikExport;
+    const totalHari = kData.totals.hariGanjil + kData.totals.hariGenap;
+    const totalPekan = kData.totals.pekanGanjil + kData.totals.pekanGenap;
+
+    const drawSectionHeader = (titleText: string) => {
+      ensureSpace(14);
+      y += 2;
+      doc.setFont(theme.font, 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(...theme.accentRgb);
+      const hLines = doc.splitTextToSize(titleText, contentWidth);
+      doc.text(hLines, marginX, y);
+      y += hLines.length * 4.8;
+      if (style !== 'Minimalis') {
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.25);
+        doc.line(marginX, y - 1, pageWidth - marginX, y - 1);
+      }
+      y += 3;
+    };
+
+    // 3a. Metadata table
+    autoTable(doc, {
+      startY: y,
+      body: [
+        [
+          { content: 'Madrasah / Sekolah', styles: { fontStyle: 'bold' } },
+          kData.madrasahName || '—',
+          { content: 'Tahun Pelajaran', styles: { fontStyle: 'bold' } },
+          kData.tahunPelajaran || '2026/2027',
+        ],
+        [
+          { content: 'Cakupan', styles: { fontStyle: 'bold' } },
+          `${kData.cakupan} (${kData.hariSekolah})`,
+          { content: 'Kurikulum Acuan', styles: { fontStyle: 'bold' } },
+          kData.kurikulum || 'Kurikulum Madrasah',
+        ],
+        [
+          { content: 'Rekap Efektif', styles: { fontStyle: 'bold' } },
+          {
+            content: `Ganjil: ${kData.totals.hariGanjil} hr (${kData.totals.pekanGanjil} pkn) · Genap: ${kData.totals.hariGenap} hr (${kData.totals.pekanGenap} pkn) · Total: ${totalHari} hari / ${totalPekan} pekan`,
+            colSpan: 3,
+          },
+        ],
+      ],
+      margin: { left: marginX, right: marginX, top: marginTop, bottom: marginBottom },
+      theme: 'grid',
+      styles: {
+        font: theme.font,
+        fontSize: 8.5,
+        cellPadding: 1.8,
+        textColor: [15, 23, 42],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.2,
+      },
+      columnStyles: {
+        0: { cellWidth: contentWidth * 0.22 },
+        1: { cellWidth: contentWidth * 0.28 },
+        2: { cellWidth: contentWidth * 0.22 },
+        3: { cellWidth: contentWidth * 0.28 },
+      },
+    });
+    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 5;
+
+    // 3b. Color Legend Table
+    drawSectionHeader('Keterangan Warna & Kode Kalender Pendidikan');
+    const legendRows = KALDIK_LEGEND_ENTRIES.filter(
+      (e) => e.key !== 'weekend5' || kData.hariSekolah.includes('5 Hari')
+    );
+    autoTable(doc, {
+      startY: y,
+      head: [['Penanda', 'Kategori', 'Keterangan']],
+      body: legendRows.map((item) => {
+        const code =
+          item.key === 'libur'
+            ? 'L'
+            : item.key === 'asesmen'
+            ? 'A'
+            : item.key === 'keagamaan'
+            ? 'K'
+            : item.key === 'kegiatan'
+            ? 'M'
+            : '—';
+        return [code, item.label, item.description];
+      }),
+      margin: { left: marginX, right: marginX, top: marginTop, bottom: marginBottom },
+      theme: 'grid',
+      rowPageBreak: 'avoid',
+      styles: {
+        font: theme.font,
+        fontSize: 8.2,
+        cellPadding: 1.7,
+        textColor: [15, 23, 42],
+        lineColor: theme.borderRgb,
+        lineWidth: 0.2,
+      },
+      headStyles: {
+        fillColor: theme.headBgRgb,
+        textColor: theme.headTextRgb,
+        fontStyle: 'bold',
+      },
+      columnStyles: {
+        0: { cellWidth: contentWidth * 0.12, halign: 'center', fontStyle: 'bold' },
+        1: { cellWidth: contentWidth * 0.34, fontStyle: 'bold' },
+        2: { cellWidth: contentWidth * 0.54 },
+      },
+      didParseCell: (hookData) => {
+        if (hookData.section === 'body' && hookData.column.index === 0) {
+          const entry = legendRows[hookData.row.index];
+          if (entry) {
+            hookData.cell.styles.fillColor = hexToRgbTuple(entry.bgHex);
+            hookData.cell.styles.textColor = hexToRgbTuple(entry.textHex);
+          }
+        }
+      },
+    });
+    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 6;
+
+    // 3c. Monthly Calendar Cards (2-column grid matching preview)
+    const grids = buildCalendarMonthGrids({
+      monthlyRows: kData.monthlyRows,
+      agendaItems: kData.agendaItems,
+      hariSekolah: kData.hariSekolah,
+      tahunPelajaran: kData.tahunPelajaran,
+    });
+    const ganjilGrids = grids.filter((g) => g.row.semester === 'Ganjil');
+    const genapGrids = grids.filter((g) => g.row.semester === 'Genap');
+
+    const cardGap = 4.5;
+    const cardW = (contentWidth - cardGap) / 2;
+    const innerPad = 3;
+    const tableW = cardW - innerPad * 2;
+    const cellW = tableW / 7;
+    const headRowH = 4.8;
+    const dayRowH = 4.9;
+
+    const getNoteLines = (grid: CalendarMonthGrid): Array<{ swatchRgb: [number, number, number] | null; lines: string[] }> => {
+      const result: Array<{ swatchRgb: [number, number, number] | null; lines: string[] }> = [];
+      doc.setFont(theme.font, 'normal');
+      doc.setFontSize(7.1);
+      for (const ev of grid.monthAgendas) {
+        const swatchHex =
+          ev.normalizedCategory === 'Libur'
+            ? '#b91c1c'
+            : ev.normalizedCategory === 'Asesmen'
+            ? '#b45309'
+            : ev.normalizedCategory === 'Keagamaan'
+            ? '#6d28d9'
+            : '#1d4ed8';
+        const full = `${ev.item.tanggal} (${ev.normalizedCategory}): ${ev.item.kegiatan}`;
+        result.push({
+          swatchRgb: hexToRgbTuple(swatchHex),
+          lines: doc.splitTextToSize(full, tableW - 3.5),
+        });
+      }
+      for (const note of grid.undatedNotes) {
+        result.push({
+          swatchRgb: null,
+          lines: doc.splitTextToSize(`• ${note}`, tableW - 1),
+        });
+      }
+      if (result.length === 0) {
+        result.push({
+          swatchRgb: null,
+          lines: ['Hari efektif pembelajaran reguler.'],
+        });
+      }
+      return result;
+    };
+
+    const measureCardHeight = (grid: CalendarMonthGrid): number => {
+      const notes = getNoteLines(grid);
+      const notesLinesCount = notes.reduce((acc, n) => acc + n.lines.length, 0);
+      const gridH = headRowH + grid.weeks.length * dayRowH;
+      return 3 + 6.5 + gridH + 5.5 + notesLinesCount * 3.1 + notes.length * 0.6 + 3;
+    };
+
+    const drawMonthCard = (grid: CalendarMonthGrid, cardX: number, cardY: number, cardH: number) => {
+      // Card container
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(cardX, cardY, cardW, cardH, 1.4, 1.4, 'FD');
+
+      let cy = cardY + 5.2;
+      // Month Header
+      doc.setFont(theme.font, 'bold');
+      doc.setFontSize(9.2);
+      doc.setTextColor(...theme.accentRgb);
+      doc.text(`${grid.monthName} ${grid.year}`, cardX + innerPad, cy);
+
+      doc.setFont(theme.font, 'bold');
+      doc.setFontSize(7.6);
+      doc.setTextColor(71, 85, 105);
+      doc.text(`Sem. ${grid.row.semester}`, cardX + cardW - innerPad, cy, { align: 'right' });
+
+      cy += 1.6;
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.2);
+      doc.line(cardX + innerPad, cy, cardX + cardW - innerPad, cy);
+      cy += 1.6;
+
+      // Weekday header cells
+      const gx = cardX + innerPad;
+      KALDIK_WEEKDAY_LABELS.forEach((lbl, idx) => {
+        const cx = gx + idx * cellW;
+        if (idx === 0) {
+          doc.setFillColor(254, 242, 242);
+          doc.setTextColor(185, 28, 28);
+        } else {
+          doc.setFillColor(248, 250, 252);
+          doc.setTextColor(51, 65, 85);
+        }
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.18);
+        doc.rect(cx, cy, cellW, headRowH, 'FD');
+        doc.setFont(theme.font, 'bold');
+        doc.setFontSize(7.2);
+        doc.text(lbl, cx + cellW / 2, cy + 3.4, { align: 'center' });
+      });
+      cy += headRowH;
+
+      // Week date rows
+      grid.weeks.forEach((week) => {
+        week.forEach((cell, cIdx) => {
+          const cx = gx + cIdx * cellW;
+          const colors = getPrintCellColors(cell);
+          const bgRgb = hexToRgbTuple(colors.bg);
+          const textRgb = hexToRgbTuple(colors.color);
+          doc.setFillColor(...bgRgb);
+          doc.setDrawColor(203, 213, 225);
+          doc.setLineWidth(0.18);
+          doc.rect(cx, cy, cellW, dayRowH, 'FD');
+
+          if (cell.day) {
+            doc.setFont(theme.font, colors.fontWeight === '700' ? 'bold' : 'normal');
+            doc.setFontSize(7.8);
+            doc.setTextColor(...textRgb);
+            if (colors.marker) {
+              doc.text(String(cell.day), cx + cellW / 2 - 1, cy + 3.5, { align: 'center' });
+              doc.setFont(theme.font, 'bold');
+              doc.setFontSize(5.4);
+              doc.text(colors.marker, cx + cellW / 2 + 2.3, cy + 2.3, { align: 'left' });
+            } else {
+              doc.text(String(cell.day), cx + cellW / 2, cy + 3.5, { align: 'center' });
+            }
+          }
+        });
+        cy += dayRowH;
+      });
+
+      // Stats footer line
+      cy += 3.3;
+      doc.setFont(theme.font, 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(51, 65, 85);
+      doc.text(
+        `HE: ${grid.row.hari_efektif} hr · PE: ${grid.row.pekan_efektif}/${grid.row.jumlah_pekan} pkn · Libur: ${grid.row.hari_minggu_libur + grid.row.hari_libur_khusus} hr`,
+        gx,
+        cy
+      );
+      cy += 1.4;
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.18);
+      doc.line(gx, cy, cardX + cardW - innerPad, cy);
+      cy += 3.1;
+
+      // Monthly annotations
+      const notes = getNoteLines(grid);
+      for (const note of notes) {
+        if (note.swatchRgb) {
+          doc.setFillColor(...note.swatchRgb);
+          doc.rect(gx, cy - 1.9, 1.9, 1.9, 'F');
+        }
+        doc.setFont(theme.font, 'normal');
+        doc.setFontSize(7.1);
+        doc.setTextColor(note.swatchRgb ? 30 : 71, note.swatchRgb ? 41 : 85, note.swatchRgb ? 59 : 105);
+        const textX = note.swatchRgb ? gx + 3.1 : gx;
+        note.lines.forEach((line, lIdx) => {
+          doc.text(line, textX, cy + lIdx * 3.1);
+        });
+        cy += note.lines.length * 3.1 + 0.6;
+      }
+    };
+
+    const drawSemesterGridPdf = (titleText: string, semGrids: CalendarMonthGrid[], startNewPage: boolean) => {
+      if (semGrids.length === 0) return;
+      if (startNewPage) {
+        doc.addPage();
+        y = marginTop;
+      }
+      drawSectionHeader(titleText);
+
+      for (let i = 0; i < semGrids.length; i += 2) {
+        const leftGrid = semGrids[i];
+        const rightGrid = semGrids[i + 1];
+        const leftH = leftGrid ? measureCardHeight(leftGrid) : 0;
+        const rightH = rightGrid ? measureCardHeight(rightGrid) : 0;
+        const rowH = Math.max(leftH, rightH);
+
+        if (y + rowH > pageHeight - marginBottom) {
+          doc.addPage();
+          y = marginTop;
+        }
+        if (leftGrid) {
+          drawMonthCard(leftGrid, marginX, y, rowH);
+        }
+        if (rightGrid) {
+          drawMonthCard(rightGrid, marginX + cardW + cardGap, y, rowH);
+        }
+        y += rowH + 4;
+      }
+    };
+
+    if (ganjilGrids.length > 0) {
+      drawSemesterGridPdf(
+        `Kalender Pendidikan Semester Ganjil (${kData.totals.hariGanjil} Hari Efektif · ${kData.totals.pekanGanjil} Pekan Efektif)`,
+        ganjilGrids,
+        false
+      );
+    }
+    if (genapGrids.length > 0) {
+      drawSemesterGridPdf(
+        `Kalender Pendidikan Semester Genap (${kData.totals.hariGenap} Hari Efektif · ${kData.totals.pekanGenap} Pekan Efektif)`,
+        genapGrids,
+        ganjilGrids.length > 0
+      );
+    }
+
+    // 3d. Optional Recap Table
+    if (kData.includeRecapTable && kData.monthlyRows.length > 0) {
+      drawSectionHeader('Rekapitulasi Hari & Pekan Efektif Bulanan');
+      const recapRows = [
+        ...kData.monthlyRows.map((r) => [
+          r.semester,
+          `${r.bulan} ${r.tahun}`,
+          String(r.jumlah_hari_kalender),
+          String(r.hari_minggu_libur),
+          String(r.hari_libur_khusus),
+          String(r.hari_efektif),
+          String(r.jumlah_pekan),
+          String(r.pekan_tidak_efektif),
+          String(r.pekan_efektif),
+          r.kegiatan_madrasah || '—',
+        ]),
+        [
+          { content: `Total Hari & Pekan Efektif (${kData.cakupan})`, colSpan: 5, styles: { halign: 'right' as const, fontStyle: 'bold' as const } },
+          { content: String(totalHari), styles: { halign: 'center' as const, fontStyle: 'bold' as const } },
+          { content: '', colSpan: 2 },
+          { content: String(totalPekan), styles: { halign: 'center' as const, fontStyle: 'bold' as const } },
+          '',
+        ],
+      ];
+      autoTable(doc, {
+        startY: y,
+        head: [['Sem', 'Bulan / Tahun', 'Hr Kal', 'Libur', 'Khs', 'Hr Ef', 'Pkn', 'Tdk Ef', 'Pkn Ef', 'Kegiatan Madrasah']],
+        body: recapRows,
+        margin: { left: marginX, right: marginX, top: marginTop, bottom: marginBottom },
+        theme: 'grid',
+        showHead: 'everyPage',
+        rowPageBreak: 'avoid',
+        styles: {
+          font: theme.font,
+          fontSize: 8.2,
+          cellPadding: 1.7,
+          textColor: [15, 23, 42],
+          lineColor: theme.borderRgb,
+          lineWidth: 0.2,
+          valign: 'middle',
+        },
+        headStyles: {
+          fillColor: theme.headBgRgb,
+          textColor: theme.headTextRgb,
+          fontStyle: 'bold',
+        },
+        didParseCell: (hookData) => {
+          if (hookData.section === 'body' && hookData.row.index === recapRows.length - 1) {
+            hookData.cell.styles.fillColor = theme.headBgRgb;
+            hookData.cell.styles.textColor = theme.headTextRgb;
+            hookData.cell.styles.fontStyle = 'bold';
+          }
+        },
+      });
+      y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 6;
+    }
+
+    // 3e. Agenda List Table
+    if (kData.agendaItems.length > 0) {
+      drawSectionHeader('Daftar Keterangan & Agenda Penting Madrasah');
+      autoTable(doc, {
+        startY: y,
+        head: [['Tanggal', 'Semester', 'Kategori', 'Kegiatan / Keterangan']],
+        body: kData.agendaItems.map((a) => [
+          a.tanggal,
+          a.semester,
+          normalizeAgendaCategory(a.kategori),
+          a.kegiatan,
+        ]),
+        margin: { left: marginX, right: marginX, top: marginTop, bottom: marginBottom },
+        theme: 'grid',
+        showHead: 'everyPage',
+        rowPageBreak: 'avoid',
+        styles: {
+          font: theme.font,
+          fontSize: 8.5,
+          cellPadding: 1.9,
+          textColor: [15, 23, 42],
+          lineColor: theme.borderRgb,
+          lineWidth: 0.2,
+        },
+        headStyles: {
+          fillColor: theme.headBgRgb,
+          textColor: theme.headTextRgb,
+          fontStyle: 'bold',
+        },
+        columnStyles: {
+          0: { cellWidth: contentWidth * 0.24 },
+          1: { cellWidth: contentWidth * 0.12, halign: 'center' },
+          2: { cellWidth: contentWidth * 0.18 },
+          3: { cellWidth: contentWidth * 0.46 },
+        },
+      });
+      y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 6;
+    }
+
+    // 3f. Catatan
+    if (kData.catatan) {
+      drawSectionHeader('Catatan Kalender Pendidikan');
+      doc.setFont(theme.font, 'normal');
+      doc.setFontSize(9.8);
+      doc.setTextColor(15, 23, 42);
+      const wrapped = doc.splitTextToSize(kData.catatan, contentWidth);
+      for (const line of wrapped) {
+        ensureSpace(5.5);
+        doc.text(line, marginX, y);
+        y += 4.6;
+      }
+      y += 2;
     }
   } else {
     const resolvedBlocks =

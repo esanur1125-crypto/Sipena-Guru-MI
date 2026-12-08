@@ -876,7 +876,7 @@ function getDocumentSchemaAndValidator(jenisDokumen: string): {
       return {
         validator: kaldikOutputZod as z.ZodType<Record<string, unknown>>,
         promptDirective:
-          'Susun Kalender Pendidikan Madrasah Ibtidaiyah (Kemenag RI / Kemendikdasmen) yang akurat, matematis konsisten, dan siap dicetak: (1) Jika cakupan "1 Tahun", wajib memuat 12 bulan lengkap dari Juli–Desember (Semester Ganjil) dan Januari–Juni (Semester Genap) sesuai Tahun Pelajaran; jika cakupan "Ganjil" saja muat Juli–Desember; jika "Genap" saja muat Januari–Juni. (2) Pada setiap baris rekap_bulanan, pastikan hari_efektif = jumlah_hari_kalender - hari_minggu_libur - hari_libur_khusus (perhatikan apakah hari sekolah 5 hari Senin-Jumat sehingga hari_minggu_libur mencakup Sabtu+Minggu = 8-10 hari, atau 6 hari Senin-Sabtu = 4-5 hari Minggu), dan pekan_efektif = jumlah_pekan - pekan_tidak_efektif. (3) Isi agenda_penting secara realistis khas Madrasah Ibtidaiyah (MATSAMA/MPLS, 17 Agustus, PHBI Maulid/Isra Miraj/Idul Fitri/Idul Adha, PTS/STS, PAS/SAS, Classmeeting, Pembagian Rapor, Libur Semester, Awal Ramadhan, Asesmen Madrasah kelas VI).',
+          'Susun Kalender Pendidikan Madrasah Ibtidaiyah (Kemenag RI / Kemendikdasmen) yang akurat secara kalender Masehi, matematis konsisten, dan siap ditampilkan baik sebagai Kalender Grid Bulanan maupun Rekap Tabel: (1) Jika cakupan "1 Tahun", wajib memuat 12 bulan lengkap berurutan dari Juli–Desember (Semester Ganjil, tahun awal Tahun Pelajaran) dan Januari–Juni (Semester Genap, tahun kedua Tahun Pelajaran); jika "Ganjil" muat Juli–Desember; jika "Genap" muat Januari–Juni. Gunakan jumlah_hari_kalender sesuai kalender asli (Juli 31, Agustus 31, September 30, Oktober 31, November 30, Desember 31, Januari 31, Februari 28 atau 29 jika kabisat, Maret 31, April 30, Mei 31, Juni 30). (2) Pada setiap baris rekap_bulanan, pastikan hari_efektif = jumlah_hari_kalender - hari_minggu_libur - hari_libur_khusus (untuk 5 hari kerja Senin–Jumat, hari_minggu_libur menghitung Sabtu+Minggu = 8–10 hari; untuk 6 hari kerja Senin–Sabtu, hari_minggu_libur menghitung Ahad/Minggu = 4–5 hari), dan pekan_efektif = jumlah_pekan - pekan_tidak_efektif. (3) SANGAT PENTING UNTUK GRID KALENDER: Pada setiap item agenda_penting[], field "tanggal" WAJIB memakai tanggal kalender eksplisit berformat "DD Bulan YYYY", "DD–DD Bulan YYYY", atau lintas bulan "DD Bulan YYYY – DD Bulan YYYY" (contoh: "13–15 Juli 2026", "17 Agustus 2026", "21 Desember 2026 – 2 Januari 2027") — JANGAN menulis keterangan abstrak seperti "Minggu ke-2 Juli" tanpa angka tanggal. Pastikan mencakup lengkap semua kategori (Libur, Asesmen, Keagamaan, Kegiatan Madrasah): Awal Masuk & MATSAMA, HUT RI 17 Agustus, PHBI (Tahun Baru Islam, Maulid Nabi, Isra Miraj, Awal Ramadhan, Libur Idul Fitri, Idul Adha), STS/PTS Ganjil & Genap, SAS/PAS Ganjil & Genap, Asesmen Madrasah kelas VI, Classmeeting, Pembagian Rapor, serta Libur Akhir Semester.',
         schema: {
           type: Type.OBJECT,
           properties: {
@@ -1429,6 +1429,7 @@ export async function generateDocument(params: {
     selectedTpCodes?: string[];
     semesterCakupan?: '1 Tahun' | 'Ganjil' | 'Genap';
     hariSekolah?: string;
+    formatTampilan?: 'kalender' | 'tabel' | 'lengkap';
     jpPerMinggu?: number;
     jamCadangan?: number;
     targetRpeSemester?: '1 Tahun' | 'Ganjil' | 'Genap';
@@ -1459,6 +1460,15 @@ export async function generateDocument(params: {
   if (params.options?.kkm) extraOpts.push(`KKM Referensi: ${params.options.kkm}`);
   if (params.options?.semesterCakupan) extraOpts.push(`Cakupan Kalender Pendidikan: ${params.options.semesterCakupan}`);
   if (params.options?.hariSekolah) extraOpts.push(`Sistem Hari Belajar Madrasah: ${params.options.hariSekolah}`);
+  if (params.options?.formatTampilan) {
+    const fmtLabel =
+      params.options.formatTampilan === 'kalender'
+        ? 'Bentuk Kalender Pendidikan (Grid Bulanan dengan Keterangan Warna & Tanggal Penting)'
+        : params.options.formatTampilan === 'lengkap'
+        ? 'Bentuk Kalender Pendidikan (Grid Bulanan + Keterangan) disertai Tabel Rekap Efektif'
+        : 'Bentuk Tabel Rekapitulasi Hari & Pekan Efektif';
+    extraOpts.push(`Format Tampilan Hasil Generate: ${fmtLabel}`);
+  }
   if (params.options?.targetRpeSemester) extraOpts.push(`Cakupan Semester RPE: ${params.options.targetRpeSemester}`);
   if (params.options?.jpPerMinggu) extraOpts.push(`Beban JP per Minggu Mata Pelajaran: ${params.options.jpPerMinggu} JP/minggu`);
   if (params.options?.jamCadangan !== undefined) extraOpts.push(`Alokasi Jam Cadangan (Penilaian/Remedial/Pengayaan): ${params.options.jamCadangan} JP`);

@@ -31,6 +31,15 @@ import {
   getPngDimensions,
   type AttendanceCardExportItem,
 } from './barcodeAttendance';
+import {
+  buildCalendarMonthGrids,
+  getPrintCellColors,
+  KALDIK_LEGEND_ENTRIES,
+  KALDIK_WEEKDAY_LABELS,
+  normalizeAgendaCategory,
+  type CalendarMonthGrid,
+  type KaldikCalendarExportData,
+} from './academicCalendarGrid';
 import { htmlToDocumentBlocks } from './documentBlocks';
 import { dedupeClassText } from './format';
 import { resolveImageUrlToPngDataUrl } from './imageUpload';
@@ -48,6 +57,7 @@ export interface ExportDocumentInput {
   blocks?: DocumentBlock[];
   htmlBody?: string;
   attendanceCards?: AttendanceCardExportItem[];
+  kaldikExport?: KaldikCalendarExportData;
   madrasah?: Madrasah | null;
   teacher?: Teacher | null;
   academicYear?: AcademicYear | null;
@@ -670,6 +680,561 @@ export function buildDocxDocument(input: ExportDocumentInput): Document {
         rows: gridRows,
       })
     );
+  } else if (input.kaldikExport) {
+    const kData = input.kaldikExport;
+    const totalHari = kData.totals.hariGanjil + kData.totals.hariGenap;
+    const totalPekan = kData.totals.pekanGanjil + kData.totals.pekanGenap;
+    const stripHex = (hex: string) => hex.replace('#', '').toUpperCase();
+
+    const noOuterBorders = {
+      top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+      bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+      left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+      right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+      insideHorizontal: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+      insideVertical: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    };
+
+    const gridBorders = {
+      top: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+      bottom: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+      left: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+      right: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+      insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+      insideVertical: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+    };
+
+    const addSectionHeading = (headingText: string, pageBreakBefore = false) => {
+      children.push(
+        new Paragraph({
+          heading: HeadingLevel.HEADING_2,
+          pageBreakBefore,
+          spacing: { before: 180, after: 80 },
+          border:
+            style === 'Minimalis'
+              ? undefined
+              : {
+                  bottom: {
+                    style: BorderStyle.SINGLE,
+                    size: 4,
+                    color: 'CBD5E1',
+                  },
+                },
+          children: [
+            new TextRun({
+              text: headingText,
+              bold: true,
+              size: 22,
+              font: palette.fontFamily,
+              color: palette.accentHex,
+            }),
+          ],
+        })
+      );
+    };
+
+    const makeSimpleTable = (
+      headers: string[],
+      rows: Array<Array<{ text: string; bold?: boolean; align?: 'left' | 'center' | 'right'; fillHex?: string; colorHex?: string; colSpan?: number }>>,
+      colWidthsPct?: number[],
+      isSummaryLastRow = false
+    ) => {
+      const colCount = headers.length > 0 ? headers.length : Math.max(...rows.map((r) => r.length), 1);
+      const tRows: TableRow[] = [];
+
+      if (headers.length > 0) {
+        tRows.push(
+          new TableRow({
+            tableHeader: true,
+            cantSplit: true,
+            children: headers.map((h, cIdx) => {
+              return new TableCell({
+                width: { size: colWidthsPct?.[cIdx] ?? Math.floor(100 / colCount), type: WidthType.PERCENTAGE },
+                shading: { type: ShadingType.CLEAR, fill: palette.tableHeaderBg, color: 'auto' },
+                margins: { top: 60, bottom: 60, left: 80, right: 80 },
+                children: [
+                  new Paragraph({
+                    alignment: AlignmentType.CENTER,
+                    spacing: { after: 0 },
+                    children: [
+                      new TextRun({
+                        text: h,
+                        bold: true,
+                        size: 17,
+                        font: palette.fontFamily,
+                        color: palette.tableHeaderText,
+                      }),
+                    ],
+                  }),
+                ],
+              });
+            }),
+          })
+        );
+      }
+
+      rows.forEach((row, rIdx) => {
+        const isSum = isSummaryLastRow && rIdx === rows.length - 1;
+        tRows.push(
+          new TableRow({
+            cantSplit: true,
+            children: row.map((cell, cIdx) => {
+              const fill = cell.fillHex ? stripHex(cell.fillHex) : isSum ? palette.tableHeaderBg : undefined;
+              const color = cell.colorHex ? stripHex(cell.colorHex) : isSum ? palette.tableHeaderText : '0F172A';
+              return new TableCell({
+                columnSpan: cell.colSpan,
+                width: cell.colSpan
+                  ? undefined
+                  : { size: colWidthsPct?.[cIdx] ?? Math.floor(100 / colCount), type: WidthType.PERCENTAGE },
+                shading: fill ? { type: ShadingType.CLEAR, fill, color: 'auto' } : undefined,
+                margins: { top: 55, bottom: 55, left: 80, right: 80 },
+                children: [
+                  new Paragraph({
+                    alignment: mapAlignment(cell.align || 'left'),
+                    spacing: { after: 0 },
+                    children: [
+                      new TextRun({
+                        text: cell.text,
+                        bold: Boolean(cell.bold || isSum),
+                        size: 17,
+                        font: palette.fontFamily,
+                        color,
+                      }),
+                    ],
+                  }),
+                ],
+              });
+            }),
+          })
+        );
+      });
+
+      children.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          layout: TableLayoutType.FIXED,
+          borders: {
+            top: { style: BorderStyle.SINGLE, size: 4, color: palette.borderHex },
+            bottom: { style: BorderStyle.SINGLE, size: 4, color: palette.borderHex },
+            left: { style: BorderStyle.SINGLE, size: 4, color: palette.borderHex },
+            right: { style: BorderStyle.SINGLE, size: 4, color: palette.borderHex },
+            insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: palette.borderHex },
+            insideVertical: { style: BorderStyle.SINGLE, size: 4, color: palette.borderHex },
+          },
+          rows: tRows,
+        })
+      );
+      children.push(new Paragraph({ spacing: { after: 80 }, text: '' }));
+    };
+
+    // 3a. Metadata Table
+    makeSimpleTable(
+      [],
+      [
+        [
+          { text: 'Madrasah / Sekolah', bold: true },
+          { text: kData.madrasahName || '—' },
+          { text: 'Tahun Pelajaran', bold: true },
+          { text: kData.tahunPelajaran || '2026/2027' },
+        ],
+        [
+          { text: 'Cakupan', bold: true },
+          { text: `${kData.cakupan} (${kData.hariSekolah})` },
+          { text: 'Kurikulum Acuan', bold: true },
+          { text: kData.kurikulum || 'Kurikulum Madrasah' },
+        ],
+        [
+          { text: 'Rekap Efektif', bold: true },
+          {
+            text: `Ganjil: ${kData.totals.hariGanjil} hr (${kData.totals.pekanGanjil} pkn) · Genap: ${kData.totals.hariGenap} hr (${kData.totals.pekanGenap} pkn) · Total: ${totalHari} hari / ${totalPekan} pekan`,
+            colSpan: 3,
+          },
+        ],
+      ],
+      [22, 28, 22, 28]
+    );
+
+    // 3b. Legend Table
+    addSectionHeading('Keterangan Warna & Kode Kalender Pendidikan');
+    const legendRows = KALDIK_LEGEND_ENTRIES.filter(
+      (e) => e.key !== 'weekend5' || kData.hariSekolah.includes('5 Hari')
+    );
+    makeSimpleTable(
+      ['Penanda', 'Kategori', 'Keterangan'],
+      legendRows.map((item) => {
+        const code =
+          item.key === 'libur'
+            ? 'L'
+            : item.key === 'asesmen'
+            ? 'A'
+            : item.key === 'keagamaan'
+            ? 'K'
+            : item.key === 'kegiatan'
+            ? 'M'
+            : '—';
+        return [
+          {
+            text: code,
+            bold: true,
+            align: 'center',
+            fillHex: item.bgHex,
+            colorHex: item.textHex,
+          },
+          { text: item.label, bold: true },
+          { text: item.description },
+        ];
+      }),
+      [12, 34, 54]
+    );
+
+    // 3c. Monthly Calendar Grid Cards (2 columns per row matching preview)
+    const grids = buildCalendarMonthGrids({
+      monthlyRows: kData.monthlyRows,
+      agendaItems: kData.agendaItems,
+      hariSekolah: kData.hariSekolah,
+      tahunPelajaran: kData.tahunPelajaran,
+    });
+    const ganjilGrids = grids.filter((g) => g.row.semester === 'Ganjil');
+    const genapGrids = grids.filter((g) => g.row.semester === 'Genap');
+
+    const buildMonthCardCell = (grid: CalendarMonthGrid | null): TableCell => {
+      if (!grid) {
+        return new TableCell({
+          width: { size: 48, type: WidthType.PERCENTAGE },
+          borders: {
+            top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+            bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+            left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+            right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+          },
+          children: [new Paragraph({ text: '' })],
+        });
+      }
+
+      const calRows: TableRow[] = [
+        new TableRow({
+          tableHeader: true,
+          cantSplit: true,
+          children: KALDIK_WEEKDAY_LABELS.map((lbl, idx) => {
+            return new TableCell({
+              width: { size: 14, type: WidthType.PERCENTAGE },
+              shading: {
+                type: ShadingType.CLEAR,
+                fill: idx === 0 ? 'FEF2F2' : 'F8FAFC',
+                color: 'auto',
+              },
+              margins: { top: 35, bottom: 35, left: 20, right: 20 },
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  spacing: { after: 0 },
+                  children: [
+                    new TextRun({
+                      text: lbl,
+                      bold: true,
+                      size: 14,
+                      font: palette.fontFamily,
+                      color: idx === 0 ? 'B91C1C' : '334155',
+                    }),
+                  ],
+                }),
+              ],
+            });
+          }),
+        }),
+        ...grid.weeks.map(
+          (week) =>
+            new TableRow({
+              cantSplit: true,
+              children: week.map((cell) => {
+                const c = getPrintCellColors(cell);
+                return new TableCell({
+                  width: { size: 14, type: WidthType.PERCENTAGE },
+                  shading: {
+                    type: ShadingType.CLEAR,
+                    fill: stripHex(c.bg),
+                    color: 'auto',
+                  },
+                  margins: { top: 35, bottom: 35, left: 20, right: 20 },
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      spacing: { after: 0 },
+                      children: cell.day
+                        ? [
+                            new TextRun({
+                              text: String(cell.day),
+                              bold: c.fontWeight === '700',
+                              size: 15,
+                              font: palette.fontFamily,
+                              color: stripHex(c.color),
+                            }),
+                            ...(c.marker
+                              ? [
+                                  new TextRun({
+                                    text: c.marker,
+                                    bold: true,
+                                    superScript: true,
+                                    size: 12,
+                                    font: palette.fontFamily,
+                                    color: stripHex(c.color),
+                                  }),
+                                ]
+                              : []),
+                          ]
+                        : [new TextRun({ text: ' ', size: 15 })],
+                    }),
+                  ],
+                });
+              }),
+            })
+        ),
+      ];
+
+      const noteParagraphs: Paragraph[] = [
+        ...grid.monthAgendas.map((ev) => {
+          const catHex =
+            ev.normalizedCategory === 'Libur'
+              ? 'B91C1C'
+              : ev.normalizedCategory === 'Asesmen'
+              ? 'B45309'
+              : ev.normalizedCategory === 'Keagamaan'
+              ? '6D28D9'
+              : '1D4ED8';
+          return new Paragraph({
+            spacing: { after: 25, line: 230 },
+            children: [
+              new TextRun({ text: '■ ', bold: true, size: 14, color: catHex, font: palette.fontFamily }),
+              new TextRun({
+                text: `${ev.item.tanggal}`,
+                bold: true,
+                size: 14,
+                color: '0F172A',
+                font: palette.fontFamily,
+              }),
+              new TextRun({
+                text: ` (${ev.normalizedCategory}): ${ev.item.kegiatan}`,
+                size: 14,
+                color: '1E293B',
+                font: palette.fontFamily,
+              }),
+            ],
+          });
+        }),
+        ...grid.undatedNotes.map(
+          (note) =>
+            new Paragraph({
+              spacing: { after: 25, line: 230 },
+              children: [
+                new TextRun({
+                  text: `• ${note}`,
+                  size: 14,
+                  color: '334155',
+                  font: palette.fontFamily,
+                }),
+              ],
+            })
+        ),
+      ];
+
+      if (noteParagraphs.length === 0) {
+        noteParagraphs.push(
+          new Paragraph({
+            spacing: { after: 0 },
+            children: [
+              new TextRun({
+                text: 'Hari efektif pembelajaran reguler.',
+                size: 14,
+                color: '64748B',
+                font: palette.fontFamily,
+              }),
+            ],
+          })
+        );
+      }
+
+      return new TableCell({
+        width: { size: 48, type: WidthType.PERCENTAGE },
+        borders: {
+          top: { style: BorderStyle.SINGLE, size: 6, color: '94A3B8' },
+          bottom: { style: BorderStyle.SINGLE, size: 6, color: '94A3B8' },
+          left: { style: BorderStyle.SINGLE, size: 6, color: '94A3B8' },
+          right: { style: BorderStyle.SINGLE, size: 6, color: '94A3B8' },
+        },
+        margins: { top: 80, bottom: 80, left: 100, right: 100 },
+        children: [
+          new Paragraph({
+            spacing: { after: 60 },
+            border: {
+              bottom: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+            },
+            children: [
+              new TextRun({
+                text: `${grid.monthName} ${grid.year}   `,
+                bold: true,
+                size: 18,
+                font: palette.fontFamily,
+                color: palette.accentHex,
+              }),
+              new TextRun({
+                text: `(Sem. ${grid.row.semester})`,
+                bold: true,
+                size: 15,
+                font: palette.fontFamily,
+                color: '475569',
+              }),
+            ],
+          }),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            layout: TableLayoutType.FIXED,
+            borders: gridBorders,
+            rows: calRows,
+          }),
+          new Paragraph({
+            spacing: { before: 60, after: 45 },
+            border: {
+              bottom: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' },
+            },
+            children: [
+              new TextRun({
+                text: `HE: ${grid.row.hari_efektif} hr · PE: ${grid.row.pekan_efektif}/${grid.row.jumlah_pekan} pkn · Libur: ${grid.row.hari_minggu_libur + grid.row.hari_libur_khusus} hr`,
+                bold: true,
+                size: 14,
+                font: palette.fontFamily,
+                color: '334155',
+              }),
+            ],
+          }),
+          ...noteParagraphs,
+        ],
+      });
+    };
+
+    const renderSemesterGrid = (titleText: string, semGrids: CalendarMonthGrid[], pageBreakBefore: boolean) => {
+      if (semGrids.length === 0) return;
+      addSectionHeading(titleText, pageBreakBefore);
+      const pairRows: TableRow[] = [];
+      for (let i = 0; i < semGrids.length; i += 2) {
+        pairRows.push(
+          new TableRow({
+            cantSplit: true,
+            children: [
+              buildMonthCardCell(semGrids[i] ?? null),
+              new TableCell({
+                width: { size: 4, type: WidthType.PERCENTAGE },
+                borders: noOuterBorders,
+                children: [new Paragraph({ text: '' })],
+              }),
+              buildMonthCardCell(semGrids[i + 1] ?? null),
+            ],
+          })
+        );
+        if (i + 2 < semGrids.length) {
+          pairRows.push(
+            new TableRow({
+              cantSplit: true,
+              children: [
+                new TableCell({
+                  columnSpan: 3,
+                  borders: noOuterBorders,
+                  margins: { top: 45, bottom: 45, left: 0, right: 0 },
+                  children: [new Paragraph({ spacing: { after: 0 }, text: '' })],
+                }),
+              ],
+            })
+          );
+        }
+      }
+      children.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          layout: TableLayoutType.FIXED,
+          borders: noOuterBorders,
+          rows: pairRows,
+        })
+      );
+      children.push(new Paragraph({ spacing: { after: 80 }, text: '' }));
+    };
+
+    if (ganjilGrids.length > 0) {
+      renderSemesterGrid(
+        `Kalender Pendidikan Semester Ganjil (${kData.totals.hariGanjil} Hari Efektif · ${kData.totals.pekanGanjil} Pekan Efektif)`,
+        ganjilGrids,
+        false
+      );
+    }
+    if (genapGrids.length > 0) {
+      renderSemesterGrid(
+        `Kalender Pendidikan Semester Genap (${kData.totals.hariGenap} Hari Efektif · ${kData.totals.pekanGenap} Pekan Efektif)`,
+        genapGrids,
+        ganjilGrids.length > 0
+      );
+    }
+
+    // 3d. Optional Recap Table
+    if (kData.includeRecapTable && kData.monthlyRows.length > 0) {
+      addSectionHeading('Rekapitulasi Hari & Pekan Efektif Bulanan');
+      makeSimpleTable(
+        ['Sem', 'Bulan / Tahun', 'Hr Kal', 'Libur', 'Khs', 'Hr Ef', 'Pkn', 'Tdk Ef', 'Pkn Ef', 'Kegiatan Madrasah'],
+        [
+          ...kData.monthlyRows.map((r) => [
+            { text: r.semester, align: 'center' as const },
+            { text: `${r.bulan} ${r.tahun}`, bold: true },
+            { text: String(r.jumlah_hari_kalender), align: 'center' as const },
+            { text: String(r.hari_minggu_libur), align: 'center' as const },
+            { text: String(r.hari_libur_khusus), align: 'center' as const },
+            { text: String(r.hari_efektif), bold: true, align: 'center' as const },
+            { text: String(r.jumlah_pekan), align: 'center' as const },
+            { text: String(r.pekan_tidak_efektif), align: 'center' as const },
+            { text: String(r.pekan_efektif), bold: true, align: 'center' as const },
+            { text: r.kegiatan_madrasah || '—' },
+          ]),
+          [
+            { text: `Total Hari & Pekan Efektif (${kData.cakupan})`, bold: true, align: 'right' as const, colSpan: 5 },
+            { text: String(totalHari), bold: true, align: 'center' as const },
+            { text: '', colSpan: 2 },
+            { text: String(totalPekan), bold: true, align: 'center' as const },
+            { text: '' },
+          ],
+        ],
+        [8, 15, 7, 7, 7, 8, 7, 8, 8, 25],
+        true
+      );
+    }
+
+    // 3e. Agenda List Table
+    if (kData.agendaItems.length > 0) {
+      addSectionHeading('Daftar Keterangan & Agenda Penting Madrasah');
+      makeSimpleTable(
+        ['Tanggal', 'Semester', 'Kategori', 'Kegiatan / Keterangan'],
+        kData.agendaItems.map((a) => [
+          { text: a.tanggal },
+          { text: a.semester, align: 'center' as const },
+          { text: normalizeAgendaCategory(a.kategori) },
+          { text: a.kegiatan },
+        ]),
+        [24, 12, 18, 46]
+      );
+    }
+
+    // 3f. Catatan
+    if (kData.catatan) {
+      addSectionHeading('Catatan Kalender Pendidikan');
+      children.push(
+        new Paragraph({
+          spacing: { after: 80, line: 280 },
+          children: [
+            new TextRun({
+              text: kData.catatan,
+              size: 20,
+              font: palette.fontFamily,
+              color: '0F172A',
+            }),
+          ],
+        })
+      );
+    }
   } else for (const block of resolvedBlocks) {
     if (block.type === 'heading') {
       children.push(

@@ -3,15 +3,18 @@ import {
   ArrowRight,
   Calendar,
   CalendarClock,
+  CalendarDays,
   FilePlus2,
   Plus,
   Search,
   Sparkles,
+  Table2,
   Trash2,
 } from 'lucide-react';
 import { AiRevisionBar } from '../ai/AiRevisionBar';
 import { LineageSourceAlert } from '../ai/LineageSourceAlert';
 import { escapeHtml, PrintPreviewModal } from '../ai/PrintPreviewModal';
+import { KaldikCalendarGridView } from './KaldikCalendarGridView';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { EmptyState } from '../ui/EmptyState';
@@ -41,6 +44,11 @@ import type {
   SemesterType,
 } from '../../types/database';
 import type { AppRouteKey } from '../../types/navigation';
+import {
+  buildKaldikCalendarPrintHtml,
+  type KaldikCalendarExportData,
+  type KaldikOutputFormat,
+} from '../../utils/academicCalendarGrid';
 import { extractErrorMessage, formatClassLabel, formatDateTimeId } from '../../utils/format';
 
 interface CalendarRpePanelsProps {
@@ -134,10 +142,38 @@ export function CalendarRpePanels({
     '6 Hari (Senin–Sabtu)'
   );
   const [kaldikJudul, setKaldikJudul] = useState('');
+  const [kaldikFormat, setKaldikFormat] = useState<KaldikOutputFormat>(() => {
+    try {
+      const saved = localStorage.getItem('kaldik_format_tampilan');
+      if (saved === 'kalender' || saved === 'tabel' || saved === 'lengkap') {
+        return saved;
+      }
+    } catch {
+      // ignore storage failure
+    }
+    return 'kalender';
+  });
+  const [kaldikViewTab, setKaldikViewTab] = useState<'kalender' | 'tabel'>(() => {
+    try {
+      return localStorage.getItem('kaldik_format_tampilan') === 'tabel' ? 'tabel' : 'kalender';
+    } catch {
+      return 'kalender';
+    }
+  });
   const [kaldikMonthly, setKaldikMonthly] = useState<CalendarMonthRow[]>([]);
   const [kaldikAgenda, setKaldikAgenda] = useState<CalendarAgendaItem[]>([]);
   const [kaldikCatatan, setKaldikCatatan] = useState('');
   const [kaldikStatus, setKaldikStatus] = useState<DocumentStatus>('Draft');
+
+  const handleChangeKaldikFormat = (next: KaldikOutputFormat) => {
+    setKaldikFormat(next);
+    setKaldikViewTab(next === 'tabel' ? 'tabel' : 'kalender');
+    try {
+      localStorage.setItem('kaldik_format_tampilan', next);
+    } catch {
+      // ignore storage failure
+    }
+  };
 
   // RPE state
   const [editingRpeId, setEditingRpeId] = useState<string | undefined>(undefined);
@@ -392,6 +428,7 @@ export function CalendarRpePanels({
         options: {
           semesterCakupan: kaldikCakupan,
           hariSekolah: kaldikHariSekolah,
+          formatTampilan: kaldikFormat,
         },
       });
       const rows = (Array.isArray(res.data.rekap_bulanan) ? res.data.rekap_bulanan : []).map(
@@ -401,10 +438,14 @@ export function CalendarRpePanels({
       setKaldikMonthly(rows);
       setKaldikAgenda(Array.isArray(res.data.agenda_penting) ? res.data.agenda_penting : []);
       setKaldikCatatan(res.data.catatan ?? '');
+      setKaldikViewTab(kaldikFormat === 'tabel' ? 'tabel' : 'kalender');
       showToast({
         variant: 'success',
         title: 'Kalender Pendidikan berhasil disusun AI',
-        description: `${rows.length} rekap bulan siap ditinjau dan disunting.`,
+        description:
+          kaldikFormat === 'tabel'
+            ? `${rows.length} rekap bulan siap ditinjau dan disunting.`
+            : `${rows.length} bulan Kalender Pendidikan dengan keterangan siap ditinjau.`,
       });
     } catch (err) {
       showToast({
@@ -777,6 +818,27 @@ export function CalendarRpePanels({
     if (activeTab === 'program-kaldik') {
       const totalHari = kaldikTotals.hariGanjil + kaldikTotals.hariGenap;
       const totalPekan = kaldikTotals.pekanGanjil + kaldikTotals.pekanGenap;
+      if (kaldikFormat !== 'tabel') {
+        const kaldikExportData: KaldikCalendarExportData = {
+          madrasahName: madrasah?.nama_madrasah || 'Madrasah Ibtidaiyah',
+          tahunPelajaran: year?.tahun_pelajaran || '2026/2027',
+          kurikulum: draftContext.kurikulum || 'Kurikulum Madrasah',
+          cakupan: kaldikCakupan,
+          hariSekolah: kaldikHariSekolah,
+          totals: kaldikTotals,
+          monthlyRows: kaldikMonthly,
+          agendaItems: kaldikAgenda,
+          catatan: kaldikCatatan,
+          includeRecapTable: kaldikFormat === 'lengkap',
+        };
+        return {
+          title: kaldikJudul || 'Kalender Pendidikan Madrasah Ibtidaiyah',
+          subtitle: `${madrasah?.nama_madrasah || 'Madrasah Ibtidaiyah'} · ${kaldikCakupan} · ${totalHari} Hari Efektif`,
+          periodLabel: `Tahun Pelajaran ${year?.tahun_pelajaran || '2026/2027'} (${kaldikCakupan})`,
+          html: buildKaldikCalendarPrintHtml(kaldikExportData),
+          kaldikExport: kaldikExportData,
+        };
+      }
       return {
         title: kaldikJudul || 'Kalender Pendidikan Madrasah Ibtidaiyah',
         subtitle: `${madrasah?.nama_madrasah || 'Madrasah Ibtidaiyah'} · ${kaldikCakupan} · ${totalHari} Hari Efektif`,
@@ -901,6 +963,7 @@ export function CalendarRpePanels({
   }, [
     activeTab,
     kaldikJudul,
+    kaldikFormat,
     kaldikCakupan,
     kaldikHariSekolah,
     kaldikMonthly,
@@ -966,7 +1029,7 @@ export function CalendarRpePanels({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Select
                   label="Cakupan Kalender"
                   value={kaldikCakupan}
@@ -990,6 +1053,16 @@ export function CalendarRpePanels({
                   options={[
                     { value: '6 Hari (Senin–Sabtu)', label: '6 Hari (Senin–Sabtu)' },
                     { value: '5 Hari (Senin–Jumat)', label: '5 Hari (Senin–Jumat)' },
+                  ]}
+                />
+                <Select
+                  label="Format Hasil Generate"
+                  value={kaldikFormat}
+                  onChange={(e) => handleChangeKaldikFormat(e.target.value as KaldikOutputFormat)}
+                  options={[
+                    { value: 'kalender', label: 'Bentuk Kalender (Grid Bulanan + Keterangan)' },
+                    { value: 'lengkap', label: 'Bentuk Kalender + Tabel Rekap Efektif' },
+                    { value: 'tabel', label: 'Bentuk Tabel Rekap Efektif Saja' },
                   ]}
                 />
                 <Input
@@ -1027,45 +1100,113 @@ export function CalendarRpePanels({
                 </div>
               </div>
 
-              {/* Monthly Breakdown Table */}
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                    Rekapitulasi Hari &amp; Pekan Efektif Bulanan ({kaldikMonthly.length} bulan)
-                  </h3>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      setKaldikMonthly((prev) => [
-                        ...prev,
-                        normalizeCalendarRow({
-                          semester: 'Ganjil',
-                          bulan: 'Juli',
-                          tahun: '2026',
-                          jumlah_hari_kalender: 31,
-                          hari_minggu_libur: 4,
-                          hari_libur_khusus: 1,
-                          hari_efektif: 26,
-                          jumlah_pekan: 5,
-                          pekan_tidak_efektif: 1,
-                          pekan_efektif: 4,
-                          kegiatan_madrasah: '',
-                        }),
-                      ])
-                    }
-                    icon={<Plus className="h-3.5 w-3.5" />}
-                  >
-                    Tambah Bulan
-                  </Button>
+              {kaldikMonthly.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setKaldikViewTab('kalender')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        kaldikViewTab === 'kalender'
+                          ? 'bg-white dark:bg-slate-900 text-[#0f764a] dark:text-emerald-400 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      <CalendarDays className="h-3.5 w-3.5" />
+                      Bentuk Kalender &amp; Keterangan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setKaldikViewTab('tabel')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        kaldikViewTab === 'tabel'
+                          ? 'bg-white dark:bg-slate-900 text-[#0f764a] dark:text-emerald-400 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      <Table2 className="h-3.5 w-3.5" />
+                      Tabel Rekap &amp; Edit Data
+                    </button>
+                  </div>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {kaldikFormat === 'lengkap'
+                      ? 'Pratinjau cetak memuat Kalender Grid + Tabel Rekap'
+                      : kaldikFormat === 'kalender'
+                      ? 'Pratinjau cetak berbentuk Kalender Bulanan + Keterangan'
+                      : 'Pratinjau cetak berbentuk Tabel Rekap Efektif'}
+                  </span>
                 </div>
+              )}
 
-                {kaldikMonthly.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                    Klik &ldquo;Susun Kaldik dengan AI&rdquo; atau tambahkan baris bulan untuk menyusun Kalender Pendidikan.
-                  </p>
-                ) : (
+              {kaldikMonthly.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                  Klik &ldquo;Susun Kaldik dengan AI&rdquo; atau tambahkan baris bulan untuk menyusun Kalender Pendidikan.
+                </p>
+              ) : kaldikViewTab === 'kalender' ? (
+                <div className="space-y-4">
+                  <KaldikCalendarGridView
+                    monthlyRows={kaldikMonthly}
+                    agendaItems={kaldikAgenda}
+                    hariSekolah={kaldikHariSekolah}
+                    tahunPelajaran={
+                      (
+                        years.find((y) => y.id === draftContext.academic_year_id) ??
+                        years.find((y) => y.is_active) ??
+                        years[0]
+                      )?.tahun_pelajaran
+                    }
+                    catatan={kaldikCatatan}
+                  />
+                  {kaldikFormat !== 'lengkap' && (
+                    <div className="flex justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onNavigate('program-rpe')}
+                        icon={<ArrowRight className="h-3.5 w-3.5" />}
+                      >
+                        Lanjut Susun RPE dari Kaldik
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
+              {/* Monthly Breakdown Table (Editable, shown on tabel view or when Format Lengkap is active) */}
+              {kaldikMonthly.length > 0 && (kaldikViewTab === 'tabel' || kaldikFormat === 'lengkap') && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                      Rekapitulasi Hari &amp; Pekan Efektif Bulanan ({kaldikMonthly.length} bulan)
+                    </h3>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        setKaldikMonthly((prev) => [
+                          ...prev,
+                          normalizeCalendarRow({
+                            semester: 'Ganjil',
+                            bulan: 'Juli',
+                            tahun: '2026',
+                            jumlah_hari_kalender: 31,
+                            hari_minggu_libur: 4,
+                            hari_libur_khusus: 1,
+                            hari_efektif: 26,
+                            jumlah_pekan: 5,
+                            pekan_tidak_efektif: 1,
+                            pekan_efektif: 4,
+                            kegiatan_madrasah: '',
+                          }),
+                        ])
+                      }
+                      icon={<Plus className="h-3.5 w-3.5" />}
+                    >
+                      Tambah Bulan
+                    </Button>
+                  </div>
                   <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
                     <table className="w-full text-xs">
                       <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
@@ -1268,11 +1409,11 @@ export function CalendarRpePanels({
                       </tbody>
                     </table>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
               {/* Important Agenda Table */}
-              {kaldikMonthly.length > 0 && (
+              {kaldikMonthly.length > 0 && (kaldikViewTab === 'tabel' || kaldikFormat === 'lengkap') && (
                 <div className="space-y-2.5 pt-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
@@ -2276,6 +2417,7 @@ export function CalendarRpePanels({
         subtitle={printPayload.subtitle}
         periodLabel={printPayload.periodLabel}
         htmlBody={printPayload.html}
+        kaldikExport={'kaldikExport' in printPayload ? printPayload.kaldikExport : undefined}
       />
 
       <ConfirmDialog

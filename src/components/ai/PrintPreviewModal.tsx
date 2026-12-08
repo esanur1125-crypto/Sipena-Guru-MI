@@ -11,6 +11,7 @@ import type {
   TemplateDesignStyle,
 } from '../../types/database';
 import type { AttendanceCardExportItem } from '../../utils/barcodeAttendance';
+import type { KaldikCalendarExportData } from '../../utils/academicCalendarGrid';
 import { blocksToHtml } from '../../utils/documentBlocks';
 import { downloadDocxFile } from '../../utils/exportDocx';
 import { downloadPdfFile } from '../../utils/exportPdf';
@@ -38,6 +39,7 @@ interface PrintPreviewModalProps {
   htmlBody?: string;
   blocks?: DocumentBlock[];
   attendanceCards?: AttendanceCardExportItem[];
+  kaldikExport?: KaldikCalendarExportData;
   defaultIncludeKop?: boolean;
   defaultDesignStyle?: TemplateDesignStyle;
 }
@@ -116,6 +118,7 @@ export function PrintPreviewModal({
   htmlBody,
   blocks,
   attendanceCards,
+  kaldikExport,
   defaultIncludeKop,
   defaultDesignStyle,
 }: PrintPreviewModalProps) {
@@ -310,6 +313,68 @@ export function PrintPreviewModal({
     }
     .meta-table td { border-color: #cbd5e1; padding: 4px 8px; }
     .summary-row td { background-color: ${theme.thBg}; font-weight: 700; color: ${theme.thColor}; }
+    .kaldik-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin: 8px 0 14px 0;
+    }
+    .kaldik-month-card {
+      border: 1px solid #94a3b8;
+      border-radius: 4px;
+      padding: 6px 8px;
+      background: #ffffff;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .kaldik-month-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 9.5pt;
+      font-weight: 700;
+      color: ${theme.accent};
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 3px;
+      margin: 0 0 5px 0;
+    }
+    .kaldik-month-sem {
+      font-size: 8pt;
+      font-weight: 600;
+      color: #475569;
+    }
+    .kaldik-cal-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0 0 5px 0;
+      table-layout: fixed;
+    }
+    .kaldik-cal-table th,
+    .kaldik-cal-table td {
+      border: 1px solid #cbd5e1;
+      padding: 2.5px 2px;
+      text-align: center;
+      vertical-align: middle;
+    }
+    .kaldik-month-stats {
+      font-size: 7.8pt;
+      color: #334155;
+      border-top: 1px solid #e2e8f0;
+      padding-top: 3px;
+      margin-bottom: 3px;
+    }
+    .kaldik-month-notes {
+      margin: 0;
+      padding-left: 0;
+      list-style: none;
+      font-size: 7.6pt;
+      line-height: 1.35;
+    }
+    .kaldik-month-empty {
+      margin: 0;
+      font-size: 7.6pt;
+      color: #64748b;
+    }
     .page-break { page-break-before: always; break-before: page; }
     .ttd-grid {
       display: flex;
@@ -371,6 +436,7 @@ export function PrintPreviewModal({
         blocks,
         htmlBody: resolvedHtmlBody,
         attendanceCards,
+        kaldikExport,
         madrasah: activeMadrasah,
         teacher: activeTeacher,
         academicYear: activeYear,
@@ -417,6 +483,7 @@ export function PrintPreviewModal({
         blocks,
         htmlBody: resolvedHtmlBody,
         attendanceCards,
+        kaldikExport,
         madrasah: activeMadrasah,
         teacher: activeTeacher,
         academicYear: activeYear,

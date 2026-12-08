@@ -215,6 +215,7 @@ export function createApiApp() {
         selectedTpCodes: z.array(z.string().max(40)).max(30).optional(),
         semesterCakupan: z.enum(['1 Tahun', 'Ganjil', 'Genap']).optional(),
         hariSekolah: z.string().max(50).optional(),
+        formatTampilan: z.enum(['kalender', 'tabel', 'lengkap']).optional(),
         jpPerMinggu: z.number().int().min(1).max(20).optional(),
         jamCadangan: z.number().int().min(0).max(40).optional(),
         targetRpeSemester: z.enum(['1 Tahun', 'Ganjil', 'Genap']).optional(),
