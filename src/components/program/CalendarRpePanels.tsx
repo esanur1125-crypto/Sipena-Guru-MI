@@ -1101,40 +1101,42 @@ export function CalendarRpePanels({
               </div>
 
               {kaldikMonthly.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setKaldikViewTab('kalender')}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        kaldikViewTab === 'kalender'
-                          ? 'bg-white dark:bg-slate-900 text-[#0f764a] dark:text-emerald-400 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
-                      }`}
-                    >
-                      <CalendarDays className="h-3.5 w-3.5" />
-                      Bentuk Kalender &amp; Keterangan
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setKaldikViewTab('tabel')}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        kaldikViewTab === 'tabel'
-                          ? 'bg-white dark:bg-slate-900 text-[#0f764a] dark:text-emerald-400 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
-                      }`}
-                    >
-                      <Table2 className="h-3.5 w-3.5" />
-                      Tabel Rekap &amp; Edit Data
-                    </button>
+                <div className="w-full overflow-x-auto py-1">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 min-w-[320px]">
+                    <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setKaldikViewTab('kalender')}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          kaldikViewTab === 'kalender'
+                            ? 'bg-white dark:bg-slate-900 text-[#0f764a] dark:text-emerald-400 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                        <span>Bentuk Kalender &amp; Keterangan</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setKaldikViewTab('tabel')}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          kaldikViewTab === 'tabel'
+                            ? 'bg-white dark:bg-slate-900 text-[#0f764a] dark:text-emerald-400 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        <Table2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>Tabel Rekap &amp; Edit Data</span>
+                      </button>
+                    </div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {kaldikFormat === 'lengkap'
+                        ? 'Pratinjau cetak memuat Kalender Grid + Tabel Rekap'
+                        : kaldikFormat === 'kalender'
+                        ? 'Pratinjau cetak berbentuk Kalender Bulanan + Keterangan'
+                        : 'Pratinjau cetak berbentuk Tabel Rekap Efektif'}
+                    </span>
                   </div>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {kaldikFormat === 'lengkap'
-                      ? 'Pratinjau cetak memuat Kalender Grid + Tabel Rekap'
-                      : kaldikFormat === 'kalender'
-                      ? 'Pratinjau cetak berbentuk Kalender Bulanan + Keterangan'
-                      : 'Pratinjau cetak berbentuk Tabel Rekap Efektif'}
-                  </span>
                 </div>
               )}
 
