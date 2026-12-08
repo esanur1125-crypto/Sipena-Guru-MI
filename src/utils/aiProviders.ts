@@ -9,6 +9,8 @@ export interface GeminiModelOption {
 
 export const GEMINI_MODELS: GeminiModelOption[] = [
   { value: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Cepat & Standar)' },
+  { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (Stabil & Seimbang)' },
+  { value: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite (Ringan & Responsif)' },
   { value: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite (Ringan & Cepat)' },
   { value: 'gemini-4-neon', label: 'Gemini 4 Neon (Analisis Mendalam · Paid Key)' },
   { value: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Penalaran Lanjut · Paid Key)' },

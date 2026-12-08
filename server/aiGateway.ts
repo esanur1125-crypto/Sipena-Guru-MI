@@ -29,6 +29,9 @@ const DEPRECATED_GEMINI_MODELS = new Set([
 const ACTIVE_GEMINI_FALLBACK_MODELS = [
   'gemini-4-hydrogen',
   'gemini-3.1-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.6-flash',
 ];
 
 function isDeprecatedGeminiModel(model: string): boolean {
@@ -249,6 +252,7 @@ async function discoverGeminiTextModels(
       if (isDeprecatedGeminiModel(rawName)) continue;
       if (alreadyTried.has(rawName)) continue;
       if (
+        lower.startsWith('gemini-2.5-') ||
         lower.includes('image') ||
         lower.includes('tts') ||
         lower.includes('live') ||
@@ -278,6 +282,9 @@ async function discoverGeminiTextModels(
         if (l.includes('hydrogen')) return 0;
         if (l.includes('flash-lite')) return 1;
         if (l.includes('flash')) return 2;
+        if (l.includes('neon') || l.includes('carbon') || l.includes('argon') || l.includes('pro')) {
+          return 4;
+        }
         return 3;
       };
       return score(a) - score(b);
@@ -292,6 +299,7 @@ async function runGeminiWithModelFallback(params: {
   apiKey: string;
   primaryModel: string;
   totalTimeoutMs?: number;
+  perAttemptTimeoutMs?: number;
   abortSignal?: AbortSignal;
   invoke: (
     ai: GoogleGenAI,
@@ -380,8 +388,10 @@ async function runGeminiWithModelFallback(params: {
     if (remainingMs <= 1_500 || params.abortSignal?.aborted) {
       break;
     }
-    const perAttemptCapMs = hasRemaining
-      ? Math.min(32_000, Math.max(10_000, Math.floor(remainingMs * 0.5)))
+    const perAttemptCapMs = params.perAttemptTimeoutMs
+      ? Math.min(params.perAttemptTimeoutMs, remainingMs)
+      : hasRemaining
+      ? Math.min(28_000, Math.max(10_000, Math.floor(remainingMs * 0.45)))
       : remainingMs;
 
     try {
@@ -418,13 +428,22 @@ async function runGeminiWithModelFallback(params: {
     }
   }
 
-  if (notFoundErr && !quotaErr && !transientErr && !timeoutErr && !params.abortSignal?.aborted) {
+  const remainingForDiscovery = totalBudgetMs - (Date.now() - startedAt);
+  if (
+    (notFoundErr || transientErr || quotaErr || timeoutErr) &&
+    remainingForDiscovery > 4_000 &&
+    !params.abortSignal?.aborted
+  ) {
     const discovered = await discoverGeminiTextModels(ai, triedModels);
     for (let idx = 0; idx < discovered.length; idx++) {
       const m = discovered[idx];
       const remainingMs = totalBudgetMs - (Date.now() - startedAt);
       if (remainingMs <= 2_000 || params.abortSignal?.aborted) break;
-      const capMs = idx < discovered.length - 1 ? Math.min(25_000, remainingMs) : remainingMs;
+      const capMs = params.perAttemptTimeoutMs
+        ? Math.min(params.perAttemptTimeoutMs, remainingMs)
+        : idx < discovered.length - 1
+        ? Math.min(20_000, remainingMs)
+        : remainingMs;
       try {
         const text = await attemptModel(m, false, capMs);
         if (text) {
@@ -512,7 +531,8 @@ export async function executePlainConnectionTest(config: ResolvedAiConfig): Prom
   const result = await runGeminiWithModelFallback({
     apiKey: config.apiKey,
     primaryModel: config.model,
-    totalTimeoutMs: 22_000,
+    totalTimeoutMs: 32_000,
+    perAttemptTimeoutMs: 7_500,
     invoke: async (ai, model, _allowThinking, abortSignal) => {
       const response = await ai.models.generateContent({
         model,
@@ -562,6 +582,14 @@ export function formatUniversalAiError(err: unknown, providerLabel = 'Google Gem
         `Model Gemini yang dipilih tidak tersedia untuk API Key ini (${providerLabel}). Pilih model Gemini yang didukung di menu Pengaturan.`
       ),
       { statusCode: 400 }
+    );
+  }
+  if (isGeminiTransientError(lower)) {
+    return Object.assign(
+      new Error(
+        `Server ${providerLabel} sedang mengalami lonjakan trafik sementara (503). Sistem sudah mencoba model cadangan, silakan coba lagi beberapa saat atau pilih model lain di menu Pengaturan.`
+      ),
+      { statusCode: 503 }
     );
   }
   if (isGeminiTimeoutError(lower)) {

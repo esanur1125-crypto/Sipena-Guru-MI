@@ -87,6 +87,9 @@ function getHttpStatusForError(err: unknown): number {
   if (msg.includes('kuota') || msg.includes('rate limit') || msg.includes('429')) {
     return 429;
   }
+  if (msg.includes('503') || msg.includes('lonjakan trafik') || msg.includes('unavailable')) {
+    return 503;
+  }
   return 500;
 }
 

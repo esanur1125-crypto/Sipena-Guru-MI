@@ -2317,7 +2317,7 @@ export async function testApiKey(params: {
     requestedModel: params.modelName,
   });
   try {
-    return await withTimeout(() => executePlainConnectionTest(config), 25_000);
+    return await withTimeout(() => executePlainConnectionTest(config), 35_000);
   } catch (err) {
     throw formatUniversalAiError(err, config.providerLabel);
   }
